@@ -1,3 +1,69 @@
+<a id="english"></a>
+
+# Rust Data Structures for Learning
+
+[![GitHub Pages](https://github.com/bearfighting/rusty-structures/actions/workflows/publish-book.yml/badge.svg?branch=main)](https://github.com/bearfighting/rusty-structures/actions/workflows/publish-book.yml)
+![Rust Edition](https://img.shields.io/badge/Rust-2024-orange?logo=rust)
+![Textbook](https://img.shields.io/badge/Textbook-English%20%2B%20Chinese-blue)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+[简体中文](#chinese)
+
+This repository is a learning-focused collection of data structures implemented in Rust. Readable implementations, explicit invariants and complexity notes, and a bilingual textbook help readers understand how the structures work while practicing Rust ownership, borrowing, and iterators.
+
+The project prioritizes core algorithms, API design, and implementation trade-offs. It is not a replacement for Rust's standard library and does not promise comparable performance.
+
+## Project features
+
+- Covers sequential containers, linked lists, hash structures, heaps, trees, graphs, and range queries.
+- Emphasizes safe Rust, ownership boundaries, important invariants, edge cases, and operation complexity.
+- Documents APIs and examples with Rustdoc so readers can learn from the code.
+- Includes a Chinese and English Quarto textbook maintained alongside the same Rust implementations.
+- Includes `iterator-lab`, a set of integrated examples combining data structures with Rust iterators.
+
+## Data structures
+
+- Sequential containers: `Vector`, `Stack`, `Queue`, `Deque`, `FixedCapacityQueue`
+- Linked lists: `SinglyLinkedList`, `DoublyLinkedList`
+- Hash and probabilistic structures: `HashMap`, `HashSet`, `BloomFilter`, `SkipListMap`, `SkipListSet`
+- Other collections and caching: `BitSet`, `LruCache`
+- Priority queues: `BinaryHeap`, `DaryHeap`, `PriorityQueue`, `IndexPriorityQueue`
+- Trees and prefix structures: binary search trees, AVL trees, red-black trees, B-trees, B+ trees, tries, radix tries, persistent trees, and maps
+- Graphs: adjacency-list and adjacency-matrix representations, with DFS, BFS, connected components, topological sorting, and shortest-path algorithms
+- Range and query structures: `DisjointSet`, `FenwickTree`, `SegmentTree`, `LazySegmentTree`, `SparseTable`
+
+Refer to each type's Rustdoc for its API, semantics, and complexity. See [ARCHITECTURE.md](ARCHITECTURE.md), [PROJECT_PLAN.md](PROJECT_PLAN.md), and [ROADMAP.md](ROADMAP.md) for module structure, design conventions, and plans.
+
+## Quick start
+
+Install the stable Rust toolchain, clone the repository, and run these commands from the repository root:
+
+```sh
+cargo test --workspace
+cargo fmt --check
+cargo run -p iterator-lab
+```
+
+`cargo test --workspace` runs the library, workspace members, and doctests. `iterator-lab` runs the integrated examples used by the textbook. The crate is not currently published to crates.io; to use it as a dependency, add the `data-structures` library through a local Cargo path dependency.
+
+## Textbook and bilingual site
+
+The Chinese textbook sources are in [`book/`](book/), and the English edition is in [`book/en/`](book/en/). Translation terminology and style are recorded in [`book/TRANSLATION_GLOSSARY.md`](book/TRANSLATION_GLOSSARY.md). Chapters are maintained against the corresponding implementations and Rustdoc examples.
+
+Install the [Quarto CLI](https://quarto.org/docs/get-started/) to build the bilingual HTML site. See the [textbook build guide](book/README.md) for commands, local preview, PDF font requirements, and the content maintenance workflow. GitHub Actions builds and publishes the site when textbook sources, related Rust code, or build configuration change on `main`.
+
+## Repository layout
+
+- `src/`: data structure implementations and Rustdoc
+- `book/`: Chinese textbook, English edition, diagrams, and Quarto configuration
+- `iterator-lab/`: integrated examples used by the textbook
+- `visualizer-wasm/`: prototype crate for a Rust/WASM visualizer
+- `ARCHITECTURE.md`, `PROJECT_PLAN.md`, `ROADMAP.md`: architecture, design conventions, and plans
+
+See [VISUALIZER_DESIGN.md](VISUALIZER_DESIGN.md) and [VISUALIZER_ROADMAP.md](VISUALIZER_ROADMAP.md) for the visualizer design and staged plan.
+
+---
+
 <a id="chinese"></a>
 
 # Rust 数据结构学习项目
@@ -56,64 +122,3 @@ cargo run -p iterator-lab
 - `ARCHITECTURE.md`、`PROJECT_PLAN.md`、`ROADMAP.md`：架构、设计约定与计划
 
 可视化工具的设计与阶段计划见 [VISUALIZER_DESIGN.md](VISUALIZER_DESIGN.md) 和 [VISUALIZER_ROADMAP.md](VISUALIZER_ROADMAP.md)。
-
----
-
-<a id="english"></a>
-
-# Rust Data Structures for Learning
-
-[简体中文](#chinese)
-
-This repository is a learning-focused collection of data structures implemented in Rust. Readable implementations, explicit invariants and complexity notes, and a bilingual textbook help readers understand how the structures work while practicing Rust ownership, borrowing, and iterators.
-
-The project prioritizes core algorithms, API design, and implementation trade-offs. It is not a replacement for Rust's standard library and does not promise comparable performance.
-
-## Project features
-
-- Covers sequential containers, linked lists, hash structures, heaps, trees, graphs, and range queries.
-- Emphasizes safe Rust, ownership boundaries, important invariants, edge cases, and operation complexity.
-- Documents APIs and examples with Rustdoc so readers can learn from the code.
-- Includes a Chinese and English Quarto textbook maintained alongside the same Rust implementations.
-- Includes `iterator-lab`, a set of integrated examples combining data structures with Rust iterators.
-
-## Data structures
-
-- Sequential containers: `Vector`, `Stack`, `Queue`, `Deque`, `FixedCapacityQueue`
-- Linked lists: `SinglyLinkedList`, `DoublyLinkedList`
-- Hash and probabilistic structures: `HashMap`, `HashSet`, `BloomFilter`, `SkipListMap`, `SkipListSet`
-- Other collections and caching: `BitSet`, `LruCache`
-- Priority queues: `BinaryHeap`, `DaryHeap`, `PriorityQueue`, `IndexPriorityQueue`
-- Trees and prefix structures: binary search trees, AVL trees, red-black trees, B-trees, B+ trees, tries, radix tries, persistent trees, and maps
-- Graphs: adjacency-list and adjacency-matrix representations, with DFS, BFS, connected components, topological sorting, and shortest-path algorithms
-- Range and query structures: `DisjointSet`, `FenwickTree`, `SegmentTree`, `LazySegmentTree`, `SparseTable`
-
-Refer to each type's Rustdoc for its API, semantics, and complexity. See [ARCHITECTURE.md](ARCHITECTURE.md), [PROJECT_PLAN.md](PROJECT_PLAN.md), and [ROADMAP.md](ROADMAP.md) for module structure, design conventions, and plans.
-
-## Quick start
-
-Install the stable Rust toolchain, clone the repository, and run these commands from the repository root:
-
-```sh
-cargo test --workspace
-cargo fmt --check
-cargo run -p iterator-lab
-```
-
-`cargo test --workspace` runs the library, workspace members, and doctests. `iterator-lab` runs the integrated examples used by the textbook. The crate is not currently published to crates.io; to use it as a dependency, add the `data-structures` library through a local Cargo path dependency.
-
-## Textbook and bilingual site
-
-The Chinese textbook sources are in [`book/`](book/), and the English edition is in [`book/en/`](book/en/). Translation terminology and style are recorded in [`book/TRANSLATION_GLOSSARY.md`](book/TRANSLATION_GLOSSARY.md). Chapters are maintained against the corresponding implementations and Rustdoc examples.
-
-Install the [Quarto CLI](https://quarto.org/docs/get-started/) to build the bilingual HTML site. See the [textbook build guide](book/README.md) for commands, local preview, PDF font requirements, and the content maintenance workflow. GitHub Actions builds and publishes the site when textbook sources, related Rust code, or build configuration change on `main`.
-
-## Repository layout
-
-- `src/`: data structure implementations and Rustdoc
-- `book/`: Chinese textbook, English edition, diagrams, and Quarto configuration
-- `iterator-lab/`: integrated examples used by the textbook
-- `visualizer-wasm/`: prototype crate for a Rust/WASM visualizer
-- `ARCHITECTURE.md`, `PROJECT_PLAN.md`, `ROADMAP.md`: architecture, design conventions, and plans
-
-See [VISUALIZER_DESIGN.md](VISUALIZER_DESIGN.md) and [VISUALIZER_ROADMAP.md](VISUALIZER_ROADMAP.md) for the visualizer design and staged plan.
