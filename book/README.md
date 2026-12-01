@@ -12,7 +12,7 @@
 
 - `*.qmd`：中文教材源文件
 - `en/*.qmd`：英文译本源文件
-- `assets/`：中英文版本共享的 SVG 等图示资源
+- `assets/`：共享的 SVG 等图示资源；中文原图放在此目录，英文图示对应版本放在 `assets/en/`
 - `TRANSLATION_GLOSSARY.md`：术语译法和翻译风格约定
 - `_quarto.yml`、`en/_quarto.yml`：两种语言各自的 Quarto 配置
 - `site-index.html`、`language-switch.html`：双语站点入口和页面语言切换
@@ -43,7 +43,8 @@ quarto render book --to html
 quarto render book/en --to html
 mkdir -p book/_site/en
 cp -a book/en/_site/. book/_site/en/
-cp -a book/assets book/_site/assets
+mkdir -p book/_site/assets
+cp -a book/assets/. book/_site/assets/
 cp book/site-index.html book/_site/index.html
 python3 -m http.server --directory book/_site 8000
 ```
@@ -67,6 +68,7 @@ quarto render book --to pdf
 - 尽可能从源码/Rustdoc 示例和 `iterator-lab/` 综合练习中复用可运行的 Rust 用法；从仓库根目录运行 `cargo run -p iterator-lab`。
 - 同步维护中英文章节结构，并按 [术语表](TRANSLATION_GLOSSARY.md) 使用统一译法和风格。
 - 图示优先保存为可编辑 SVG；共享图示放在 `assets/`，以便两种语言页面复用。
+- 若图示包含中文文字，为英文版提供 `assets/en/` 对应图并更新英文 `.qmd` 引用；中英文图需保持相同信息和结构。
 - `_site/` 和 `en/_site/` 是构建产物，不手工编辑或提交生成页面。
 
 ## 自动构建与发布
@@ -89,7 +91,7 @@ The textbook explains data structure interfaces, core invariants, operations, ed
 
 - `*.qmd`: Chinese textbook sources
 - `en/*.qmd`: English edition sources
-- `assets/`: SVG and other diagrams shared by both editions
+- `assets/`: shared SVG and other diagrams; Chinese originals live here, with English counterparts in `assets/en/`
 - `TRANSLATION_GLOSSARY.md`: terminology and translation style
 - `_quarto.yml`, `en/_quarto.yml`: Quarto configuration for each language
 - `site-index.html`, `language-switch.html`: bilingual site entry point and page language switch
@@ -120,7 +122,8 @@ quarto render book --to html
 quarto render book/en --to html
 mkdir -p book/_site/en
 cp -a book/en/_site/. book/_site/en/
-cp -a book/assets book/_site/assets
+mkdir -p book/_site/assets
+cp -a book/assets/. book/_site/assets/
 cp book/site-index.html book/_site/index.html
 python3 -m http.server --directory book/_site 8000
 ```
@@ -144,6 +147,7 @@ The bilingual HTML deployment does not depend on PDF output. The English edition
 - Reuse runnable usage patterns from source/Rustdoc examples and the integrated exercises in `iterator-lab/` where possible. Run them from the repository root with `cargo run -p iterator-lab`.
 - Keep the Chinese and English chapter structures in sync, following the [glossary](TRANSLATION_GLOSSARY.md) for consistent terminology and style.
 - Prefer editable SVG diagrams; put shared diagrams in `assets/` so both editions can use them.
+- If a diagram contains Chinese text, provide its English counterpart in `assets/en/` and update the English `.qmd` reference; keep the information and structure aligned across both versions.
 - `_site/` and `en/_site/` are build outputs. Do not edit generated pages by hand or commit them.
 
 ## Automated build and publishing

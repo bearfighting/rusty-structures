@@ -50,7 +50,7 @@ An adjacency matrix represents edges with a `V × V` table and uses `O(V²)` spa
 
 Adjacency lists return neighbors in edge insertion order; matrices return them in ascending node-ID order. Traversals can therefore differ in order while preserving reachability and path-length semantics.
 
-![Adjacency-list and adjacency-matrix representations of the same graph.](../../assets/graph-representations.svg){#fig-graph-representations width=100%}
+![Adjacency-list and adjacency-matrix representations of the same graph.](../../assets/en/graph-representations.svg){#fig-graph-representations width=100%}
 
 Weighted adjacency lists store neighbors as `(NodeId, u64)`; weighted matrices store weights in cells. All four graph implementations implement `GraphView`, and weighted graphs also implement `WeightedGraphView`. Generic algorithms use these interfaces to request node counts, directedness, and neighbors without depending on a particular layout.
 

@@ -59,7 +59,7 @@ List { head: Option<Box<Node>>, tail: Option<NonNull<Node>>, len }
 
 A doubly linked node has an additional non-owning `prev` pointer. Only the `next` chain owns nodes; `prev` and `tail` point to nodes that remain owned by the chain from the head.
 
-![A singly linked list connects nodes with forward owning links; a doubly linked list also stores non-owning backward links.](../../assets/list-links.svg){#fig-list-links width=100%}
+![A singly linked list connects nodes with forward owning links; a doubly linked list also stores non-owning backward links.](../../assets/en/list-links.svg){#fig-list-links width=100%}
 
 Both implementations must maintain these conditions:
 

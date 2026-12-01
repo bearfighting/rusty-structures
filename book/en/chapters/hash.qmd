@@ -80,7 +80,7 @@ Let `m` be the number of buckets and `k` a key. The hash builder produces `h(k)`
 
 Different keys can have the same bucket index; that is a collision, not equality. Conversely, if `a == b`, they must produce the same hash. Otherwise equal keys could land in different buckets, breaking lookup and deduplication.
 
-![A separate-chaining hash table: multiple keys can share a bucket, where lookup compares keys in sequence.](../../assets/hash-buckets.svg){#fig-hash-buckets width=100%}
+![A separate-chaining hash table: multiple keys can share a bucket, where lookup compares keys in sequence.](../../assets/en/hash-buckets.svg){#fig-hash-buckets width=100%}
 
 ## Insert, lookup, and removal
 

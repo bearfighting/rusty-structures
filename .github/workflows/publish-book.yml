@@ -41,7 +41,8 @@ jobs:
           quarto render book/en --to html
           mkdir -p book/_site/en
           cp -a book/en/_site/. book/_site/en/
-          cp -a book/assets book/_site/assets
+          mkdir -p book/_site/assets
+          cp -a book/assets/. book/_site/assets/
           cp book/site-index.html book/_site/index.html
 
       - name: Upload Pages artifact

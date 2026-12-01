@@ -77,7 +77,7 @@ assert_eq!(owned, [6, 2, 8]);
 
 The figure shows a sequence with length 3 and capacity 6. Only the slots in `0..3` contain initialized values of type `T`; the remaining slots are available for future writes.
 
-![The length, capacity, and initialized region of a Vector. Green slots contain values; pale slots are uninitialized and cannot be read as T.](../../assets/vector-layout.svg){#fig-vector-layout width=95%}
+![The length, capacity, and initialized region of a Vector. Green slots contain values; pale slots are uninitialized and cannot be read as T.](../../assets/en/vector-layout.svg){#fig-vector-layout width=95%}
 
 This distinction defines the implementation's central state invariant:
 
@@ -91,7 +91,7 @@ The `push` operation has two steps: ensure there is an empty slot, then write th
 
 In the current implementation, the initial capacity for ordinary non-zero-sized types is at least 4. When space runs out, capacity grows geometrically. The figure shows what happens when a fifth element is appended to four full slots.
 
-![When capacity is exhausted, Vector allocates a larger buffer, moves the existing values, and writes the new value.](../../assets/vector-growth.svg){#fig-vector-growth width=100%}
+![When capacity is exhausted, Vector allocates a larger buffer, moves the existing values, and writes the new value.](../../assets/en/vector-growth.svg){#fig-vector-growth width=100%}
 
 ```rust
 use data_structures::Vector;

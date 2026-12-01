@@ -29,7 +29,7 @@ assert_eq!(heap.pop(), Some(9));
 
 Heap order constrains parents and children, not nodes on the same level. It does not sort the array in ascending or descending order. Therefore `iter()` follows the internal heap layout. To get sorted output, repeatedly call `pop`, which costs `O(n log n)`.
 
-![A max binary heap has parents no smaller than their children; array indices follow complete-tree level order.](../../assets/heap-operations.svg){#fig-heap-operations width=100%}
+![A max binary heap has parents no smaller than their children; array indices follow complete-tree level order.](../../assets/en/heap-operations.svg){#fig-heap-operations width=100%}
 
 ## Insert: sift up
 

@@ -31,7 +31,7 @@ Lookup follows the internal index to a leaf and checks the key there. Insertion 
 
 `BTreeSet` and `BPlusTreeSet` reuse the corresponding map's ordering and structure by mapping each element to `()`.
 
-![Sorted keys within B-tree nodes and the B+ tree leaf chain.](../../assets/multiway-trees.svg){#fig-multiway-trees width=100%}
+![Sorted keys within B-tree nodes and the B+ tree leaf chain.](../../assets/en/multiway-trees.svg){#fig-multiway-trees width=100%}
 
 ### Maintain an ordered configuration manifest with a B-tree map
 
@@ -193,7 +193,7 @@ Only nodes along the updated path are copied; other subtrees are shared through 
 
 An update for a string of length `k` must visit its path and copy path nodes and their child maps. The child map is a `BTreeMap<char, Arc<Node>>`, so edge lookup and update also depend on branching factor. If nothing changes (duplicate insertion or removal of a missing word), the original root is reused. `Arc` reference counting and path copying add costs in exchange for sharing across versions.
 
-![A regular Trie branches by character, a RadixTrie combines single-child paths, and persistent versions share unchanged branches.](../../assets/trie-variants.svg){#fig-trie-variants width=100%}
+![A regular Trie branches by character, a RadixTrie combines single-child paths, and persistent versions share unchanged branches.](../../assets/en/trie-variants.svg){#fig-trie-variants width=100%}
 
 ## Ordered map interfaces
 

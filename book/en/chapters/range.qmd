@@ -83,7 +83,7 @@ This structure fits counts that change only by increments, such as hourly traffi
 
 A half-open query moves both endpoints toward the root. When a node's range lies entirely inside the target, its aggregate is added to the result. Left and right results accumulate separately so non-commutative operations remain in their original order.
 
-![A query over half-open range 2..7 can be assembled from several complete segment-tree node ranges.](../../assets/range-decomposition.svg){#fig-range-decomposition width=100%}
+![A query over half-open range 2..7 can be assembled from several complete segment-tree node ranges.](../../assets/en/range-decomposition.svg){#fig-range-decomposition width=100%}
 
 ```rust
 use data_structures::SegmentTree;

@@ -70,7 +70,7 @@ The buffer stores slots in `Vector<Option<T>>`: `Some(value)` means a slot owns 
 
 A logical offset `i` (`0 <= i < len`) maps to physical position `(head + i) mod capacity`. The implementation uses branch-based wrapping to avoid overflow in `head + i`. The back slot for insertion is at logical offset `len`; the last element is at offset `len - 1`.
 
-![Physical slots and logical order in a ring buffer. head points to the logical first element; the queue wraps to slot 0 after the last slot.](../../assets/ring-buffer.svg){#fig-ring-buffer width=92%}
+![Physical slots and logical order in a ring buffer. head points to the logical first element; the queue wraps to slot 0 after the last slot.](../../assets/en/ring-buffer.svg){#fig-ring-buffer width=92%}
 
 The main invariants are:
 

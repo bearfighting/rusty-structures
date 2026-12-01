@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="390" viewBox="0 0 1000 390" role="img" aria-labelledby="title desc">
+  <title id="title">Core states of skip lists, Bloom filters, BitSets, and LRU caches</title>
+  <desc id="desc">A skip list uses sparse upper-level links to skip nodes; a Bloom filter sets bits at multiple hash positions; a BitSet represents integer membership with word bits; an LRU list runs from most to least recently used.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#526174" />
+    </marker>
+    <style>text{font-family:sans-serif}.title{font-size:18px;font-weight:700;fill:#243247}.node{fill:#e5f3eb;stroke:#40516a;stroke-width:2}.hot{fill:#fff2cc;stroke:#a47714;stroke-width:2}.line{stroke:#526174;stroke-width:2;fill:none;marker-end:url(#arrow)}.soft{stroke:#8a97a8;stroke-width:1.5;fill:none}.label{font-size:14px;fill:#243247}.small{font-size:12px;fill:#526174}</style>
+  </defs>
+  <rect width="1000" height="390" rx="18" fill="#f7f8fa" />
+  <path d="M500 20 V370 M20 195 H980" stroke="#d4dae2" stroke-width="1.5" />
+  <text x="30" y="38" class="title">Skip list: upper-level links skip nodes</text>
+  <g class="soft">
+    <path d="M80 90 H190 H300 H410 H470" />
+    <path d="M80 125 H140 H190 H250 H300 H360 H410 H470" />
+  </g>
+  <g>
+    <circle class="node" cx="80" cy="90" r="13" />
+    <circle class="node" cx="190" cy="90" r="13" />
+    <circle class="node" cx="300" cy="90" r="13" />
+    <circle class="node" cx="410" cy="90" r="13" />
+    <circle class="node" cx="80" cy="125" r="13" />
+    <circle class="node" cx="140" cy="125" r="13" />
+    <circle class="node" cx="190" cy="125" r="13" />
+    <circle class="node" cx="250" cy="125" r="13" />
+    <circle class="node" cx="300" cy="125" r="13" />
+    <circle class="node" cx="360" cy="125" r="13" />
+    <circle class="node" cx="410" cy="125" r="13" />
+    <circle class="node" cx="470" cy="125" r="13" />
+  </g>
+  <text x="32" y="165" class="small">Sparse upper levels skip ahead; the bottom level links every key.</text>
+  <text x="530" y="38" class="title">Bloom filter: set multiple bits</text>
+  <g>
+    <rect x="550" y="86" width="42" height="42" class="node" />
+    <rect x="592" y="86" width="42" height="42" class="hot" />
+    <rect x="634" y="86" width="42" height="42" class="node" />
+    <rect x="676" y="86" width="42" height="42" class="hot" />
+    <rect x="718" y="86" width="42" height="42" class="node" />
+    <rect x="760" y="86" width="42" height="42" class="hot" />
+    <rect x="802" y="86" width="42" height="42" class="node" />
+    <rect x="844" y="86" width="42" height="42" class="node" />
+    <rect x="886" y="86" width="42" height="42" class="node" />
+  </g>
+  <g class="label" text-anchor="middle">
+    <text x="571" y="112">0</text>
+    <text x="613" y="112">1</text>
+    <text x="655" y="112">0</text>
+    <text x="697" y="112">1</text>
+    <text x="739" y="112">0</text>
+    <text x="781" y="112">1</text>
+    <text x="823" y="112">0</text>
+    <text x="865" y="112">0</text>
+    <text x="907" y="112">0</text>
+  </g>
+  <text x="530" y="165" class="small">Check every target bit; all ones can still be a false positive.</text>
+  <text x="30" y="230" class="title">BitSet: one u64 represents 64 indices</text>
+  <g>
+    <rect x="55" y="265" width="400" height="48" rx="7" fill="#fff" stroke="#718096" stroke-width="1.5" />
+    <rect x="135" y="265" width="25" height="48" class="hot" />
+    <rect x="435" y="265" width="20" height="48" class="hot" />
+  </g>
+  <g class="small" text-anchor="middle">
+    <text x="67" y="334">0</text>
+    <text x="147" y="334">2</text>
+    <text x="430" y="334">63</text>
+    <text x="485" y="288">bit i → word i/64, offset i%64</text>
+  </g>
+  <text x="530" y="230" class="title">LRU: most recently used → least recently used</text>
+  <rect x="560" y="270" width="125" height="52" rx="9" class="hot" />
+  <rect x="755" y="270" width="125" height="52" rx="9" class="node" />
+  <text x="622" y="301" text-anchor="middle" class="label">MRU: A</text>
+  <text x="817" y="301" text-anchor="middle" class="label">LRU: B</text>
+  <path d="M685 296 H745" class="line" />
+  <text x="530" y="350" class="small">When full, evict B at the tail; a hit moves its node to the head.</text>
+</svg>

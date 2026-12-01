@@ -14,7 +14,7 @@ The right choice depends on the problem: are false positives acceptable? Is the 
 - Trace LRU hits, updates, evictions, and zero-capacity behavior.
 :::
 
-![Skip-list levels, Bloom-filter bit checks, bit sets, and LRU recency order.](../../assets/advanced-structures.svg){#fig-advanced-structures width=100%}
+![Skip-list levels, Bloom-filter bit checks, bit sets, and LRU recency order.](../../assets/en/advanced-structures.svg){#fig-advanced-structures width=100%}
 
 ## Skip lists: ordered indexes with randomized levels
 

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1050" height="380" viewBox="0 0 1050 380" role="img" aria-labelledby="title desc">
+  <title id="title">Node links in singly and doubly linked lists</title>
+  <desc id="desc">The top diagram shows owning next links and head and tail pointers in a singly linked list. The bottom shows a doubly linked list where next owns the successor and prev is a non-owning link to the predecessor.</desc>
+  <defs>
+    <marker id="ownArrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#286a4b" />
+    </marker>
+    <marker id="rawArrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#a13d38" />
+    </marker>
+    <style>text{font-family:sans-serif}.node{fill:#e5f3eb;stroke:#40516a;stroke-width:2}.label{font-size:18px;fill:#243247}.small{font-size:15px;fill:#526174}.title{font-size:22px;font-weight:700;fill:#243247}</style>
+  </defs>
+  <rect width="1050" height="380" rx="18" fill="#f7f8fa" />
+  <text x="38" y="42" class="title">Singly linked list: next owns the successor</text>
+  <text x="38" y="102" class="label">head</text>
+  <path d="M84 96 H142" stroke="#286a4b" stroke-width="3" marker-end="url(#ownArrow)" />
+  <rect class="node" x="150" y="70" width="150" height="58" rx="9" />
+  <rect class="node" x="405" y="70" width="150" height="58" rx="9" />
+  <rect class="node" x="660" y="70" width="150" height="58" rx="9" />
+  <text x="225" y="106" text-anchor="middle" class="label">A | next</text>
+  <text x="480" y="106" text-anchor="middle" class="label">B | next</text>
+  <text x="735" y="106" text-anchor="middle" class="label">C | None</text>
+  <path d="M300 99 H395" stroke="#286a4b" stroke-width="3" marker-end="url(#ownArrow)" />
+  <path d="M555 99 H650" stroke="#286a4b" stroke-width="3" marker-end="url(#ownArrow)" />
+  <text x="830" y="104" class="label">tail</text>
+  <path d="M825 96 H812" stroke="#a13d38" stroke-width="2.5" marker-end="url(#rawArrow)" />
+  <text x="38" y="157" class="small">Green solid line: Box ownership chain    Red dashed line: non-owning tail pointer</text>
+  <path d="M35 184 H1015" stroke="#d4dae2" stroke-width="1.5" />
+  <text x="38" y="222" class="title">Doubly linked list: prev points back to the predecessor without owning it</text>
+  <text x="38" y="300" class="label">head</text>
+  <path d="M84 294 H142" stroke="#286a4b" stroke-width="3" marker-end="url(#ownArrow)" />
+  <rect class="node" x="150" y="268" width="150" height="58" rx="9" />
+  <rect class="node" x="405" y="268" width="150" height="58" rx="9" />
+  <rect class="node" x="660" y="268" width="150" height="58" rx="9" />
+  <text x="225" y="304" text-anchor="middle" class="label">A</text>
+  <text x="480" y="304" text-anchor="middle" class="label">B</text>
+  <text x="735" y="304" text-anchor="middle" class="label">C</text>
+  <path d="M300 294 H395" stroke="#286a4b" stroke-width="3" marker-end="url(#ownArrow)" />
+  <path d="M555 294 H650" stroke="#286a4b" stroke-width="3" marker-end="url(#ownArrow)" />
+  <path d="M405 315 C365 352 340 352 300 315" fill="none" stroke="#a13d38" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#rawArrow)" />
+  <path d="M660 315 C620 352 595 352 555 315" fill="none" stroke="#a13d38" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#rawArrow)" />
+  <text x="830" y="300" class="label">tail</text>
+  <path d="M825 292 H812" stroke="#a13d38" stroke-width="2.5" marker-end="url(#rawArrow)" />
+  <text x="38" y="367" class="small">The dashed reverse links are prev pointers. They provide predecessor access without creating a second ownership chain.</text>
+</svg>
