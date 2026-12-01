@@ -1,0 +1,172 @@
+# Advanced and composite structures
+
+This chapter covers structures designed around specific constraints: randomized levels for ordered indexes, probabilistic compact membership filters, bit arrays for integer sets, structural sharing for historical versions, and a cache that combines a hash index with an eviction order.
+
+The right choice depends on the problem: are false positives acceptable? Is the index domain dense and bounded? Must old versions remain available? Is capacity fixed? Should access frequency determine eviction?
+
+::: {.callout-tip}
+## After this chapter, you should be able to
+
+- Distinguish expected and worst-case complexity for skip lists.
+- Explain a Bloom filter's no-false-negative guarantee, possible false positives, and capacity parameters.
+- Estimate BitSet space from the maximum index, not only the number of elements.
+- Describe how persistent updates copy a path and share unchanged subtrees.
+- Trace LRU hits, updates, evictions, and zero-capacity behavior.
+:::
+
+![Skip-list levels, Bloom-filter bit checks, bit sets, and LRU recency order.](../../assets/advanced-structures.svg){#fig-advanced-structures width=100%}
+
+## Skip lists: ordered indexes with randomized levels
+
+`SkipListMap<K, V>` layers multiple forward links over an ordered linked list. Each node gets a random height: the bottom level contains all nodes and higher levels become increasingly sparse. Search starts at a high level, follows links that do not pass the target, then descends when it cannot advance. Insertion and removal update predecessor links at each level.
+
+```rust
+use data_structures::SkipListMap;
+
+let mut scores = SkipListMap::with_seed(7);
+scores.insert("Ada", 10);
+scores.insert("Grace", 12);
+assert_eq!(scores.get("Ada"), Some(&10));
+assert_eq!(scores.iter().map(|(key, _)| *key).collect::<Vec<_>>(), ["Ada", "Grace"]);
+```
+
+Operations take expected `O(log n)` time and worst-case `O(n)`; node height is determined by a pseudorandom number generator. The current maximum number of levels is 32. `with_seed` reproduces the same level shape for the same insertion sequence; `new` uses a clock-derived seed. Nodes live in an index arena whose slots can be reused after removal. Iteration is in ascending key order.
+
+`SkipListSet` composes set semantics from `SkipListMap<T, ()>`. Like a balanced tree, a skip list supports ordered updates, but it uses randomized levels rather than explicit rotations and balance repair.
+
+A skip list suits ordered indexes that need insertions and removals but prefer layered forward links to tree rotations, such as a live leaderboard. Use a composite key such as `(score, player_id)` to order equal scores deterministically; this map sorts by key, not by value.
+
+## Bloom filters: membership checks that may report false positives
+
+A Bloom filter stores a bit array rather than the input values. Inserting a value sets several hashed bit positions. On lookup, if any bit is 0, the value was definitely not inserted. If all are 1, it may have been inserted, or other values may coincidentally have set those bits (a false positive). With a correct hash implementation, inserted values are never reported as absent: there are no false negatives.
+
+```rust
+use data_structures::BloomFilter;
+
+let mut filter = BloomFilter::<String>::new(1_000, 0.01)?;
+filter.insert("rust".to_owned());
+assert!(filter.might_contain("rust"));
+# Ok::<(), data_structures::BloomFilterConfigError>(())
+```
+
+The constructor takes the expected element count `n` and target false-positive rate `p` (strictly between 0 and 1). The approximate bit count is `m = -n ln(p)/(ln 2)^2`, and the approximate number of hashes is `k = (m/n) ln 2`. Operations take `O(k)` time and use `O(m)` bits. The filter exposes `bit_count()`, `hash_count()`, and an estimated probability based on current occupancy.
+
+The filter cannot remove values: clearing a shared bit could break membership checks for other elements. Inserting more than the expected number raises the false-positive rate; the structure does not grow automatically. Expected count and target rate should match the workload. Empty capacity, invalid rates, capacity overflow, and allocation failure are reported through `BloomFilterConfigError`. Repeated calls to `insert` increase the insertion count even if the bits do not change, so `estimated_false_positive_probability` is an occupancy-model estimate.
+
+A common use is a fast filter before a database or remote cache. If the Bloom filter returns `false`, skip the expensive lookup. If it returns `true`, still confirm against the authoritative store. It cannot replace the database index or return the original value.
+
+## BitSet: bit representation for dense integer domains
+
+`BitSet` represents a set of non-negative integer indices. Each `u64` stores membership flags for 64 indices: index `i` is in word `i/64` at bit `i%64`. Inserting beyond the current range grows the word array. Insertion returns `false` for an existing element and `true` for a newly added one.
+
+```rust
+use data_structures::BitSet;
+
+let mut selected = BitSet::new();
+selected.insert(2);
+selected.insert(65);
+assert!(selected.contains(65));
+assert_eq!(selected.iter().collect::<Vec<_>>(), [2, 65]);
+```
+
+Membership checks, insertions, and removals take `O(1)` within allocated storage; growing the storage allocates and initializes more words. Union, intersection, and difference process words one by one, taking `O(w)` for `w` words. Ordered iteration scans words and set bits, taking `O(w+n)` for `n` members.
+
+BitSet allocates all bits up to the highest index, so it suits a bounded, relatively dense integer domain. A set containing only `{2, 10^9}` still needs space for the intervening indices and is a poor fit for a very sparse domain with a large maximum. `len()` counts set bits; `capacity()` reports how many bits current allocation can represent.
+
+For example, a batch scheduler can track completed task IDs in a fixed batch and quickly combine completion sets from several workers. If task IDs grow globally and have a very large maximum, use a hash set to avoid spending memory on the gaps.
+
+## Persistent structures: keep old versions
+
+Persistent Trie was introduced in the previous chapter. `PersistentAvlTreeMap<K,V>` applies the same idea to ordered maps: insertion and removal take `&self` and return a new version along with the old or removed value. The old map remains unchanged. Nodes link through `Arc`; updates copy nodes along the search path and restore AVL balance on the new path, while unchanged subtrees remain shared.
+
+Lookup takes `O(log n)`. An update visits and copies `O(log n)` path nodes; rotations may create a few additional nodes. Copying nodes requires keys and values to implement `Clone`, and the old value is also cloned for the return value. `Arc` adds reference-counting costs and path copying adds allocations, in exchange for sharing most of the structure across versions.
+
+```rust
+use data_structures::PersistentAvlTreeMap;
+
+let empty = PersistentAvlTreeMap::new();
+let (first, _) = empty.insert(3, "three");
+let (second, _) = first.insert(1, "one");
+assert_eq!(first.get(&1), None);
+assert_eq!(second.get(&1), Some(&"one"));
+```
+
+If an inserted key already exists, insertion returns the replaced value and a version with the updated value. Removing a missing key returns a version that shares the original structure and returns `None`. Persistence does not copy the whole map on every update; structural sharing is central to controlling version cost.
+
+## LRU cache: hash index and recency order
+
+`LruCache<K,V>` has fixed capacity and evicts by recency. A hash map locates a node index by key, and a node array uses `previous/next` links to maintain most-recent to least-recent order. The front is MRU (most recently used); the tail is LRU (least recently used).
+
+```rust
+use data_structures::LruCache;
+
+let mut cache = LruCache::new(2);
+cache.put("a", 1).unwrap();
+cache.put("b", 2).unwrap();
+cache.get(&"a"); // a becomes MRU; b becomes LRU
+assert_eq!(cache.put("c", 3).unwrap(), Some(("b", 2)));
+```
+
+Successful `get` and `get_mut` update recency; `peek` and `contains_key` do not. Updating an existing key replaces and drops the old value, then moves the key to MRU. Inserting a new key into a full cache evicts the LRU and returns it as `Ok(Some((key, value)))`. At capacity 0, insertion returns `Err((key, value))` and gives the input back. Lookup, update, reordering, and eviction are average `O(1)` (hash collisions can still cause worst-case degradation). Iteration goes from most recent to least recent.
+
+The key invariants are: every indexed key refers to one active node slot; active nodes form a doubly linked chain from `most_recent` to `least_recent`; the chain length equals the cache length and does not exceed capacity. Removal and eviction must update links, the hash index, and the free-slot list together.
+
+## FixedCapacityQueue: make fullness a result
+
+`FixedCapacityQueue<T>` allocates a fixed number of ring-buffer slots at construction and never grows. Enqueue and dequeue take `O(1)`. When full, `try_enqueue(value)` returns `Err(value)`; a zero-capacity queue rejects every insertion. The caller decides whether to retry, drop, or apply backpressure upstream.
+
+Like `Queue<T>`, it preserves FIFO order and uses the project's ring buffer; unlike the dynamic queue, it never allocates a larger buffer when full. `is_full` allows a proactive check, but does not replace handling the insertion result.
+
+### Example: backpressure at a network receiver
+
+A receiver can place packets in a preallocated queue. When it is full, the caller can retry later, count and drop the packet, or ask the upstream producer to slow down. The queue returns an unaccepted packet unchanged:
+
+```rust
+use data_structures::FixedCapacityQueue;
+
+let mut packets = FixedCapacityQueue::with_capacity(2);
+packets.try_enqueue("packet-A").unwrap();
+packets.try_enqueue("packet-B").unwrap();
+
+let rejected = packets.try_enqueue("packet-C").unwrap_err();
+assert_eq!(rejected, "packet-C");
+let processed = packets.dequeue().unwrap();
+packets.try_enqueue(rejected).unwrap();
+assert_eq!(processed, "packet-A");
+assert_eq!(packets.iter().copied().collect::<Vec<_>>(), ["packet-B", "packet-C"]);
+```
+
+The queue does not overwrite an old packet or silently drop a new one. A real service must define retry limits, drop policy, and backpressure signals. Fixed capacity constrains this queue's memory but does not automatically bound upstream buffers.
+
+## Compare the structures
+
+| Structure | Main problem | Time profile | Main limitation/cost |
+|---|---|---|---|
+| SkipListMap/Set | Ordered lookup and updates | Expected `O(log n)`, worst-case `O(n)` | Randomized levels; can degenerate |
+| BloomFilter | Low-memory membership prefilter | `O(k)` per operation | False positives; no deletion or stored values |
+| BitSet | Bounded integer set | `O(1)` membership; `O(w)` set operations | Space grows with maximum index |
+| PersistentAvlTreeMap | Retain ordered map versions | `O(log n)` lookup/update | Path copying, Arc, and Clone costs |
+| LruCache | Fixed-capacity hot-item cache | Average `O(1)` | A hit changes eviction order |
+| FixedCapacityQueue | Fixed-memory FIFO buffer | `O(1)` enqueue/dequeue | Caller handles fullness |
+
+## Source-code tour
+
+- `src/skip_list/map.rs` and `src/skip_list/set.rs`: random heights, layered forward indexes, and slot reuse. How does search narrow the range at each level?
+- `src/bloom_filter/filter.rs`: bit array, double-hash positions, and probability estimate. Why is it unsafe to remove a bit?
+- `src/bit_set/set.rs` and `src/bit_set/iter.rs`: word operations and set-bit iteration. How does `trailing_zeros` locate the next member?
+- `src/tree/persistent_avl_tree_map.rs`: Arc path copying and AVL rebalancing. Which nodes copy and which subtrees are shared?
+- `src/lru_cache/cache.rs` and `src/lru_cache/iter.rs`: hash index, doubly linked order, and eviction. Which links change on a get?
+- `src/linear/fixed_capacity_queue.rs`: fixed-capacity queue API. How does it preserve and return an input value when full?
+
+## Exercises
+
+1. Insert ordered keys into a skip list and draw the bottom and upper-level links. Rebuild with the same seed; why can a test reproduce the structure?
+2. Design a Bloom filter before a database lookup. What can you conclude from `false` and `true`, and what cost increases if the target false-positive rate is too low?
+3. Compare the bit-space required for BitSets `{1, 2, 3}` and `{1, 1_000_000}`. Why is element count insufficient to estimate space?
+4. Create three persistent AVL map versions. Identify the path nodes copied by an update and the branches that remain shared.
+5. In a capacity-3 LRU cache, insert A, B, C, access A, then insert D. List the MRU-to-LRU order after each step and identify the eviction.
+6. Design a full-queue policy and explain why the queue should not silently overwrite an old element.
+
+## Summary
+
+Advanced structures trade extra assumptions for targeted benefits: skip lists use randomness for expected height; Bloom filters accept false positives to compact membership data; BitSet uses dense bit storage for bounded integer domains; persistent trees copy update paths and share history; LRU combines an index with an ordering chain; fixed-capacity queues leave backpressure to callers. Choose only after defining acceptable error semantics, capacity, and update requirements.

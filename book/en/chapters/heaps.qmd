@@ -1,0 +1,184 @@
+# Heaps and priority queues
+
+A heap encodes “what should be processed next” as a local ordering constraint. It does not sort the entire sequence; it only guarantees that the root is the maximum or minimum. This makes it inexpensive to repeatedly retrieve the current highest-priority item. The project implements a max binary heap, a d-ary heap, a queue with explicit priorities, and a queue that updates priorities by index.
+
+::: {.callout-tip}
+## After this chapter, you should be able to
+
+- Verify max-heap order from parent-child relationships and draw the heap from array indices.
+- Trace sift-up after insertion and sift-down after removing the root.
+- Explain why heap iteration is not sorted and why bottom-up heap construction is linear.
+- Compare the height and per-level comparison cost of binary and d-ary heaps.
+- Explain why an indexed priority queue must keep its heap array and reverse-position table in sync.
+:::
+
+## Heap order and array layout
+
+This project's `BinaryHeap<T>` and `DaryHeap<T, D>` are max-heaps: every parent is at least as large as each child, so the maximum is at the root. A complete binary tree is stored compactly in level order in a `Vector`, with no node pointers. In a binary heap, the children of index `i` are `2i+1` and `2i+2`; the parent is `(i-1)/2` (the root has no parent).
+
+```rust
+use data_structures::BinaryHeap;
+
+let mut heap = BinaryHeap::new();
+for value in [4, 9, 2, 7, 1] {
+    heap.push(value);
+}
+assert_eq!(heap.peek(), Some(&9));
+assert_eq!(heap.pop(), Some(9));
+```
+
+Heap order constrains parents and children, not nodes on the same level. It does not sort the array in ascending or descending order. Therefore `iter()` follows the internal heap layout. To get sorted output, repeatedly call `pop`, which costs `O(n log n)`.
+
+![A max binary heap has parents no smaller than their children; array indices follow complete-tree level order.](../../assets/heap-operations.svg){#fig-heap-operations width=100%}
+
+## Insert: sift up
+
+Insertion appends the new value at the end of the array, preserving the complete-tree shape. If it is larger than its parent, swap them and continue toward the root. Stop when the parent is at least as large or the new value reaches the root. Each swap moves one level, so insertion takes `O(log n)`.
+
+For example, insert 8 into a heap whose root is 9. The new value first occupies the final slot, then swaps with its parent 4. The new parent 9 is already greater than 8, so insertion is done. Only the path from the new position to the root could violate heap order.
+
+## Remove the maximum: move the last value to the root and sift down
+
+`pop()` removes the last value. If elements remain, it moves the last value to the root and repeatedly compares it with its larger child. If that child is larger, swap and continue downward; otherwise heap order is restored. The operation follows at most the tree height and takes `O(log n)`. `peek()` reads the root in `O(1)`.
+
+Sift-down must choose the larger of the two children. If it chose the smaller child, the other child could still be larger than the new parent, violating max-heap order. Only the path from the root to a leaf needs checking.
+
+## Build a heap in bulk
+
+Inserting `n` values individually costs `O(n log n)`. `from_vec` and `FromIterator` first place values in an array, then sift down from the last parent to the root in `O(n)`. Many nodes are near leaves and sift only a short distance; few nodes are near the root and can sift the full height. The total work is linear.
+
+## D-ary heaps: trade height for comparisons
+
+`DaryHeap<T, const D: usize = 4>` gives each node up to `D` children. `D` must be at least 2. The first child of index `i` is `D*i+1`; its children occupy up to `D*i+1 .. D*i+D+1`. Its parent is `(i-1)/D`.
+
+A larger branching factor reduces height to about `log_D(n)`, so sift-up traverses fewer levels. Sift-down scans up to `D` children per level, for roughly `D log_D(n)` comparisons. A larger `D` is not always faster; actual performance also depends on comparison cost and input size. The default is 4, and callers can choose another compile-time constant.
+
+## PriorityQueue: separate priority from value
+
+`PriorityQueue<P, T>` orders values by priority, so `T` does not need to implement `Ord`. Larger `P` values are removed first. The order of elements with equal priority is unspecified.
+
+```rust
+use data_structures::PriorityQueue;
+
+let mut jobs = PriorityQueue::new();
+jobs.push(2, "background");
+jobs.push(9, "urgent");
+assert_eq!(jobs.peek(), Some((&9, &"urgent")));
+assert_eq!(jobs.pop(), Some((9, "urgent")));
+```
+
+Insertion and removal take `O(log n)`; inspecting the highest priority takes `O(1)`. If lower numeric values mean higher business priority, reverse the comparison or wrap the priority type. This type defines larger values as higher priority.
+
+### Example: alert triage with stable order for ties
+
+An on-call system should process more severe alerts first. To process alerts of equal severity in arrival order, include a sequence number in the priority rather than relying on internal heap order:
+
+```rust
+use data_structures::PriorityQueue;
+use std::cmp::Reverse;
+
+let mut triage = PriorityQueue::new();
+triage.push((5, Reverse(1)), "Database unavailable");
+triage.push((3, Reverse(2)), "Low disk space");
+triage.push((5, Reverse(3)), "Payment timeouts increasing");
+
+assert_eq!(triage.pop(), Some(((5, Reverse(1)), "Database unavailable")));
+assert_eq!(triage.pop(), Some(((5, Reverse(3)), "Payment timeouts increasing")));
+```
+
+Tuples compare lexicographically: higher severity comes first, and `Reverse(sequence)` makes the earlier sequence higher priority among equal severities. Sequence numbers should be unique during the system's lifetime, or include another stable identifier as the final comparison key.
+
+### Example: continuously keep the K slowest requests
+
+A monitoring system need not keep every latency. Use a min-heap to retain the largest `K` values seen so far: after the heap is full, remove its smallest value when a higher latency arrives.
+
+```rust
+use data_structures::BinaryHeap;
+use std::cmp::Reverse;
+
+let mut slowest = BinaryHeap::new(); // Reverse makes the smallest retained value the root
+for latency_ms in [12, 80, 31, 240, 95, 17, 180] {
+    slowest.push(Reverse(latency_ms));
+    if slowest.len() > 3 {
+        slowest.pop();
+    }
+}
+let mut top: Vec<_> = std::iter::from_fn(|| slowest.pop())
+    .map(|Reverse(latency)| latency)
+    .collect();
+top.reverse();
+assert_eq!(top, [240, 180, 95]);
+```
+
+For `n` samples while retaining `K` values, time is `O(n log K)` and extra space is `O(K)`. Repeated `pop` produces sorted output for the retained set; `iter()` would only expose heap layout.
+
+## Indexed priority queue: update through an index
+
+`IndexPriorityQueue<P>` uses a fixed index range `0..capacity` to identify entries. Internally it keeps three pieces of state:
+
+- `heap[position] = index`: which external index occupies each heap position.
+- `priorities[index] = Some(priority)`: the current priority for that index.
+- `positions[index] = Some(position)`: the reverse lookup from index to its heap position.
+
+The invariant is that, for an index in the queue, `heap[positions[index]] == index` and `priorities[index]` is present. Each index appears once in the heap. Whenever two heap positions are swapped, the corresponding entries in `positions` must also be updated.
+
+`set(index, priority)` inserts an index or replaces its priority and returns the old priority. It then sifts up or down according to the new priority's relation to its parent. An index outside the fixed range returns `Err(priority)`, giving the rejected priority back to the caller. `get`, `contains`, and `peek` take `O(1)`; `set`, removal by index, and `pop` take `O(log n)`. Space is `O(capacity)`, because priority and reverse-position slots are allocated for the entire index domain.
+
+```rust
+use data_structures::IndexPriorityQueue;
+
+let mut queue = IndexPriorityQueue::new(4);
+queue.set(2, 10).unwrap();
+queue.set(1, 7).unwrap();
+queue.set(1, 12).unwrap(); // Update priority for index 1
+assert_eq!(queue.pop(), Some((1, 12)));
+assert_eq!(queue.pop(), Some((2, 10)));
+```
+
+This queue fits workloads with a fixed external ID range and changing priorities, such as scheduling each worker's next wake-up time. `set(worker_id, time)` inserts or updates the time. `pop()` returns the index and priority with the highest value. The index range must be known at construction; an out-of-range ID returns the priority with `Err`.
+
+## Public API map
+
+| Structure | Inspect | Add/update | Remove | Iteration |
+|---|---|---|---|---|
+| `BinaryHeap<T>` | `peek()`, `len()`, `capacity()` | `push(T)`, `from_vec(Vec<T>)` | `pop()` maximum | Internal heap layout |
+| `DaryHeap<T, D>` | `peek()`, `len()`, `capacity()` | `push(T)`, `from_vec(Vec<T>)` | `pop()` maximum | Internal heap layout |
+| `PriorityQueue<P, T>` | `peek() -> (&P, &T)` | `push(priority, value)` | `pop() -> (P, T)` | Internal layout; ties are not stable |
+| `IndexPriorityQueue<P>` | `get(index)`, `contains`, `peek` | `set(index, priority)` | `remove(index)`, `pop()` | No iterator |
+
+The first three structures manage variable-length elements. The indexed priority queue preallocates tables for its maximum index range. If an existing item's priority must be updated, only the indexed queue has direct index-based updates. With an ordinary priority queue, callers can add a new candidate and validate whether older candidates are still current when they are popped.
+
+## Complexity at a glance
+
+Let `n` be the current number of heap elements and `D` the d-ary branching factor.
+
+| Operation | Binary heap / PriorityQueue | DaryHeap | IndexPriorityQueue |
+|---|---:|---:|---:|
+| Inspect maximum/priority | `O(1)` | `O(1)` | `O(1)` |
+| Insert | `O(log n)` | `O(log_D n)` sift-up | `O(log n)` |
+| Update existing priority | No per-item update API | No per-item update API | `O(log n)`, `set(index, priority)` |
+| Remove maximum | `O(log n)` | `O(D log_D n)` | `O(log n)` |
+| Bulk heap construction | `O(n)` | `O(n)` for fixed D | — |
+| Iterate | `O(n)`, internal layout | `O(n)`, internal layout | No iterator |
+
+The underlying `Vector` may occasionally move elements when a dynamic heap grows. Across repeated insertions, capacity-growth cost is amortized. The indexed priority queue allocates memory for its maximum index range, not just the number of current entries.
+
+## Source-code tour
+
+- `src/heap/binary_heap.rs`: complete-tree array, sift-up, sift-down, and heap construction. Why choose the larger child during sift-down?
+- `src/heap/dary_heap.rs`: child indexing and sifting for configurable branching factors. How does branching factor affect height and comparisons per level?
+- `src/heap/priority_queue.rs`: priority wrapper and delegation to a heap. Why need the value type not implement `Ord`?
+- `src/heap/index_priority_queue.rs`: indexed heap, priority table, and reverse-position table. Which arrays must change on every swap?
+
+## Exercises
+
+1. Draw the max-heap for `[4, 9, 2, 7, 1]` in level order. Insert 8 and record each sift-up step.
+2. Call `pop` on that heap. Track each sift-down swap after moving the last value to the root.
+3. Explain why “each parent is larger than one child” is not enough for max-heap order.
+4. Compare the approximate heights of binary and four-ary heaps for `n = 64`, and state the maximum number of child comparisons per sift-down level.
+5. Change the priority of a non-root index in an indexed priority queue. Consider both an increase and a decrease, and track the position table after swaps.
+6. Why can equal-priority tasks not be assumed to pop in insertion order? What information should be added to the comparison key for stable ordering?
+
+## Summary
+
+A heap maintains only parent-child priority order, so root access is fast but iteration is not sorted. Sift-up and sift-down repair one path of tree height; bulk construction is linear. A priority queue separates business values from priorities, while an indexed priority queue also tracks positions so priority updates remain logarithmic.

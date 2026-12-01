@@ -1,0 +1,188 @@
+# Graphs: representations, traversal, and paths
+
+A graph consists of vertices and edges, and can model roads, dependencies, social connections, or state transitions. Unlike a linear structure, a graph node can connect to any number of others and the graph may contain cycles. This project provides adjacency-list and adjacency-matrix representations, and implements traversal and path algorithms generically over `GraphView`.
+
+::: {.callout-tip}
+## After this chapter, you should be able to
+
+- Distinguish directed/undirected and weighted/unweighted graphs, and compare adjacency lists with matrices.
+- Trace DFS, BFS, topological sorting, and unweighted shortest paths.
+- Explain why Dijkstra requires non-negative weights and how a priority queue advances the algorithm.
+- Distinguish connected components in undirected graphs from strongly connected components in directed graphs.
+- Derive the actual traversal cost from the storage representation.
+:::
+
+## Node IDs and graph conventions
+
+`NodeId` is `usize`. Nodes receive IDs in insertion order, starting at 0. The repository API does not remove nodes, so an ID never changes because another node was removed. `add_edge(from, to)` returns `true` when both IDs are valid and `false` for an invalid endpoint. Duplicate edges are ignored. An undirected graph records an edge in both adjacency relationships; a self-loop is recorded once.
+
+Weighted graphs use non-negative `u64` weights. Adding the same edge again keeps the old weight rather than replacing it. In a matrix, `None` means no edge, while `Some(0)` is a valid zero-weight edge.
+
+```rust
+use data_structures::Graph;
+
+let mut graph = Graph::directed();
+let a = graph.add_node();
+let b = graph.add_node();
+let c = graph.add_node();
+assert!(graph.add_edge(a, b));
+assert!(graph.add_edge(a, c));
+assert!(!graph.add_edge(a, 99));
+assert_eq!(graph.neighbors(a).unwrap().collect::<Vec<_>>(), [b, c]);
+```
+
+## Public API map and node IDs
+
+| Representation | Create/build | Check edges and neighbors | Algorithms |
+|---|---|---|---|
+| `Graph` (adjacency list) | `directed()` / `undirected()`, `add_node`, `add_edge` | `has_edge`, `neighbors` | DFS, BFS, topological sort, unweighted shortest path, components |
+| `AdjacencyMatrixGraph` | Similar constructors and node/edge methods | `has_edge`, `neighbors` | Same `GraphView` algorithms |
+| `WeightedGraph` | `directed()` / `undirected()`, `add_node`, `add_edge(from,to,weight)` | `edge_weight`, weighted `neighbors` | Dijkstra |
+| `WeightedAdjacencyMatrixGraph` | Similar weighted constructors and node/edge methods | `edge_weight`, weighted `neighbors` | Same `WeightedGraphView` algorithms |
+
+`add_node()` returns a new `NodeId`. The graph stores integer IDs and edges only. Callers store application labels separately, such as `labels[node_id] = "compile"`. Since nodes cannot be removed, IDs remain stable after graph construction. When importing nodes from a business database, maintain a mapping between business keys and `NodeId`. Invalid IDs are reported as `false` or `None` depending on the method signature.
+
+## Adjacency lists and matrices
+
+An adjacency list stores a list of neighbors for each node. It uses `O(V+E)` space, and enumerating one node's neighbors visits only its degree. The current implementation scans the neighbor list to check for duplicates when adding an edge, so one edge insertion costs `O(degree)`; adding a node is amortized `O(1)`.
+
+An adjacency matrix represents edges with a `V × V` table and uses `O(V²)` space. Edge lookup is `O(1)`, while adding a node extends each row and takes `O(V)`. Enumerating neighbors scans a full row in `O(V)`, even if there are few edges. Matrices suit dense graphs or frequent edge checks; lists suit sparse graphs.
+
+Adjacency lists return neighbors in edge insertion order; matrices return them in ascending node-ID order. Traversals can therefore differ in order while preserving reachability and path-length semantics.
+
+![Adjacency-list and adjacency-matrix representations of the same graph.](../../assets/graph-representations.svg){#fig-graph-representations width=100%}
+
+Weighted adjacency lists store neighbors as `(NodeId, u64)`; weighted matrices store weights in cells. All four graph implementations implement `GraphView`, and weighted graphs also implement `WeightedGraphView`. Generic algorithms use these interfaces to request node counts, directedness, and neighbors without depending on a particular layout.
+
+## Depth-first and breadth-first search
+
+DFS uses a stack to follow a path deeply; BFS uses a queue to visit by layers. Both track `visited` to avoid revisiting nodes through cycles. An invalid start ID returns `None`; otherwise, the result contains nodes reachable from that start.
+
+```rust
+use data_structures::Graph;
+
+let mut graph = Graph::undirected();
+for _ in 0..5 { graph.add_node(); }
+graph.add_edge(0, 1);
+graph.add_edge(0, 2);
+graph.add_edge(1, 3);
+graph.add_edge(2, 4);
+
+assert_eq!(graph.breadth_first_search(0), Some(vec![0, 1, 2, 3, 4]));
+assert_eq!(graph.depth_first_search(0), Some(vec![0, 1, 3, 2, 4]));
+```
+
+On an adjacency list, traversal takes `O(V+E)`. An adjacency matrix scans a full row for each visited node, so worst-case time is `O(V²)`. The algorithm uses `O(V)` extra space for visited state, its queue or stack, and output. Traversal order follows the representation's neighbor order.
+
+## Unweighted shortest paths
+
+In an unweighted graph, every edge has the same cost. The first time BFS discovers a node, it has found a path with the fewest edges from the start. `shortest_path(start, target)` stores predecessors, then follows them backward from the target and reverses the result. If start and target are the same, it returns a path containing only the start. Invalid IDs or an unreachable target return `None`.
+
+If multiple paths have the same length, the algorithm returns one determined by neighbor iteration order. Adjacency lists and matrices may choose different paths because their order differs. Complexity is `O(V+E)` for an adjacency list and worst-case `O(V²)` for a matrix.
+
+## Topological sorting
+
+A topological sort finds a linear order for a directed acyclic graph (DAG) such that for each edge `u → v`, `u` comes before `v`. The implementation uses Kahn's algorithm: compute each node's indegree, enqueue nodes with indegree 0, then for each emitted node remove its outgoing edges conceptually by decrementing neighbor indegrees. Enqueue neighbors when their indegree reaches 0.
+
+If fewer than `V` nodes are emitted, a directed cycle remains and the method returns `None`. Undirected graphs also return `None`. The result is deterministic: initial zero-indegree nodes enter in ID order, and later order depends on neighbors of each processed node. Complexity is `O(V+E)` on an adjacency list and `O(V²)` on a matrix.
+
+### Example: task dependencies in a build system
+
+A build system must run prerequisites before dependent tasks. Represent edges as “prerequisite → next task”; topological sorting gives a valid execution order. There may be several valid orders:
+
+```rust
+use data_structures::Graph;
+
+let mut deps = Graph::directed();
+let nodes: Vec<_> = (0..4).map(|_| deps.add_node()).collect();
+let [fetch, compile, test, package] = [nodes[0], nodes[1], nodes[2], nodes[3]];
+deps.add_edge(fetch, compile);
+deps.add_edge(compile, test);
+deps.add_edge(test, package);
+deps.add_edge(fetch, package);
+
+let order = deps.topological_sort().unwrap();
+let mut position = vec![0; nodes.len()];
+for (step, &node) in order.iter().enumerate() {
+    position[node] = step;
+}
+assert!(position[fetch] < position[compile]);
+assert!(position[compile] < position[test]);
+assert!(position[test] < position[package]);
+
+deps.add_edge(package, fetch); // A cycle makes topological sorting fail
+assert!(deps.topological_sort().is_none());
+```
+
+A production system must separately map each `NodeId` to a task name, command, and status; the graph stores only integer IDs and edges. Each edge represents a hard dependency, not a conditional dependency or parallel-resource limit.
+
+## Weighted shortest paths: Dijkstra
+
+Dijkstra's algorithm applies to graphs with non-negative edge weights. It tracks best-known distances and a candidate priority queue. Each round removes the candidate with the smallest distance and relaxes its outgoing edges: if `distance[u] + weight(u,v)` is smaller, update the distance and predecessor for `v`, then enqueue a new candidate.
+
+The implementation wraps `Reverse(distance)` in the standard library's max-heap to prioritize the smallest distance. It can hold multiple candidates for one node; when popped, a candidate is skipped if its distance is no longer current. Weighted graph representations restrict weights to non-negative `u64`, so negative edges cannot be expressed. Distance addition uses checked arithmetic; an overflowing candidate is ignored. The result is `None` if there is no representable path to the target.
+
+The returned `WeightedPath` contains total `distance` and the node sequence from start to target, including both endpoints. With a priority queue, the algorithm takes `O((V+E` log V)) time and `O(V)` extra space, excluding the returned path.
+
+### Example: a road network with non-negative costs
+
+A road graph can use travel time or distance as edge weights. Dijkstra returns the path with the lowest total weight, which need not have the fewest edges:
+
+```rust
+use data_structures::WeightedGraph;
+
+let mut roads = WeightedGraph::directed();
+let nodes: Vec<_> = (0..4).map(|_| roads.add_node()).collect();
+roads.add_edge(nodes[0], nodes[1], 10); // Direct route is costly
+roads.add_edge(nodes[0], nodes[2], 4);
+roads.add_edge(nodes[2], nodes[1], 2);
+roads.add_edge(nodes[1], nodes[3], 3);
+roads.add_edge(nodes[2], nodes[3], 15);
+
+let route = roads.dijkstra(nodes[0], nodes[3]).unwrap();
+assert_eq!(route.distance, 9);
+assert_eq!(route.nodes, [nodes[0], nodes[2], nodes[1], nodes[3]]);
+```
+
+Weights might represent minutes, cost, or risk, but a graph must use consistent units. The current `WeightedGraph` cannot represent negative weights. If the business objective has multiple dimensions, define a suitable path-cost model instead of adding quantities with incompatible units.
+
+## Connected and strongly connected components
+
+A connected component in an undirected graph is a set of nodes where every pair has a path between them. `connected_components(&graph)` starts a DFS from each unvisited node and collects that component. It returns `None` for a directed graph. Time is `O(V+E)`; space is `O(V)`.
+
+A strongly connected component (SCC) in a directed graph is a set in which every pair of nodes can reach each other. `strongly_connected_components(&graph)` uses Kosaraju's two-pass algorithm: first order nodes by DFS finishing time, build the reversed adjacency graph, then traverse in reverse finishing order. It takes `O(V+E)` time and `O(V+E)` extra space for the reverse graph. It returns `None` for an undirected graph.
+
+## Complexity at a glance
+
+| Operation/algorithm | Adjacency list | Adjacency matrix | Extra space |
+|---|---:|---:|---:|
+| Check whether an edge exists | `O(degree)` | `O(1)` | `O(1)` |
+| Enumerate one node's neighbors | `O(degree)` | `O(V)` | `O(1)` |
+| DFS / BFS / unweighted shortest path | `O(V+E)` | `O(V²)` | `O(V)` |
+| Topological sort | `O(V+E)` | `O(V²)` | `O(V)` |
+| Dijkstra (weighted adjacency list) | `O((V+E) log V)` | Depends on matrix row scans and candidate heap | `O(V)` |
+| Connected components | `O(V+E)` | `O(V²)` | `O(V)` |
+| Strongly connected components | `O(V+E)` | Input traversal is `O(V²)` | `O(V+E)` |
+
+Edge insertion also depends on duplicate-edge checks: adjacency lists scan current neighbors, while matrices write directly to a cell. In an undirected graph, `E` counts edges; adjacency lists usually store two entries for each non-self-loop edge.
+
+## Source-code tour
+
+- `src/graph/adjacency_list.rs`: directed/undirected and weighted adjacency lists. How are duplicate edges and undirected self-loops stored?
+- `src/graph/adjacency_matrix.rs`: unweighted matrix. Why does neighbor enumeration follow node ID order?
+- `src/graph/weighted_adjacency_matrix.rs`: weighted matrix and zero-weight edges. How are `None` and `Some(0)` distinguished?
+- `src/graph/traits.rs`: `GraphView`, `WeightedGraphView`. What operations do algorithms need from a storage implementation?
+- `src/graph/algorithms.rs`: DFS, BFS, topological sorting, paths, components. When are visited flags and predecessors updated?
+
+## Exercises
+
+1. Represent the example graph as an adjacency list and matrix. Compare storage and the cost of enumerating node 0's neighbors.
+2. Add a back edge to create a directed cycle. Why does Kahn's algorithm finish without outputting every node?
+3. Create two paths with the same edge count but different weights. Which path would BFS and Dijkstra choose?
+4. Add a zero-weight edge to Dijkstra's example. Why would a negative edge invalidate the reasoning that the smallest popped candidate is final?
+5. Draw a directed graph with two SCCs, run Kosaraju's passes, and write down the reversed edges.
+6. Run BFS on an `AdjacencyMatrixGraph`. Why does the traversal not become `O(V+E)` just because the graph has few edges?
+
+## Summary
+
+The graph representation determines storage and neighbor-enumeration costs, while generic algorithms depend only on graph-view interfaces. DFS/BFS, topological sorting, and unweighted shortest paths solve different problems. Dijkstra uses non-negative edge weights and minimum-first candidates for weighted shortest paths. Connected and strongly connected components describe undirected connectivity and directed mutual reachability. Read each algorithm together with its traversal order, representation, and preconditions.

@@ -1,0 +1,28 @@
+# Learning roadmap {#sec-roadmap}
+
+This book follows the structures implemented in the repository. A useful reading order is: learn the interfaces, understand the invariants, then compare implementation tradeoffs. The stage numbers are suggestions; you do not need to finish one stage at a time, and not every topic is equally suited to beginners.
+
+| Stage | Chapters | Focus | Prerequisites |
+|---|---|---|---|
+| 1. Contiguous storage and adapters | Vector, stack, queue, deque | Length, capacity, ring buffers, composition | Rust ownership and slices |
+| 2. Linked structures | Singly and doubly linked lists | Node ownership, borrowed iteration, operations at both ends | Structs, enums, lifetimes |
+| 3. Hashing | HashMap, HashSet | Hashing, collisions, growth, equality | Generics and traits |
+| 4. Ordered trees and string indexing | BST, AVL, red-black, B-tree, B+ tree, Trie | Ordering, invariants, balance, prefixes | Recursion and tree traversal |
+| 5. Priority | Binary and d-ary heaps, priority queues, indexed priority queue | Heap order, priority updates | Array indexing |
+| 6. Graphs | Adjacency lists and matrices, traversal, path and connectivity algorithms | Separating representations from algorithms | Queues, stacks, heaps |
+| 7. Range queries | Disjoint sets, Fenwick trees, segment trees, sparse tables | Range conventions, aggregation properties | Arrays and recursion |
+| 8. Advanced structures and combinations | Skip lists, Bloom filters, compressed/persistent tries, BitSet, persistent AVL, LRU, fixed-capacity queues | Probability, sharing, space tradeoffs, composition | Relevant earlier chapters |
+
+Complexity descriptions in each chapter apply to the repository's current implementation. For implementation progress, see the repository's `ROADMAP.md`; this page is about the order in which to study the material.
+
+## A suggested study routine
+
+For each structure:
+
+1. Read the motivation and API table. Try to explain what problem the structure solves.
+2. Identify its state invariants and trace them through an insertion, removal, or update.
+3. Use the complexity table to identify whether the cost comes from comparisons, moving elements, pointer access, or rebuilding.
+4. Open the files in the source-code tour and see how the API and invariants map to Rust types.
+5. Complete the exercises and check your reasoning with boundary inputs.
+
+Do not memorize complexity claims without their assumptions. Amortized, average expected, and worst-case complexity describe different models; the chapters explain the relevant model for each structure.

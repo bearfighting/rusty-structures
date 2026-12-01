@@ -1,0 +1,431 @@
+# Linear containers: stacks, queues, and deques
+
+Linear containers store ordered sequences. They differ in which endpoints they expose: a stack uses one end, a queue adds at one end and removes at the other, and a deque exposes both ends. These restricted interfaces let callers express data-flow rules and let implementations reuse a dynamic array or ring buffer.
+
+This chapter introduces the shared storage ideas, then covers `Stack<T>`, `Queue<T>`, `Deque<T>`, and `FixedCapacityQueue<T>`. For each, it describes the use case, representation, operations, public API, error and boundary behavior, examples, and complexity.
+
+::: {.callout-tip}
+## After this chapter, you should be able to
+
+- Use LIFO and FIFO to describe stacks and queues and choose a container for a processing order.
+- Derive the logical and physical positions in a ring buffer from `head`, `len`, and capacity.
+- Trace insertion, removal, and growth in stacks, queues, and deques.
+- Distinguish shared, mutable, and consuming iteration and their directions.
+- Choose between dynamic and fixed-capacity queues based on memory limits and full-queue behavior.
+:::
+
+## Compare the four abstractions
+
+A stack is last-in, first-out (LIFO): the most recently pushed element is removed first. A queue is first-in, first-out (FIFO): the earliest enqueued element is removed first. A deque allows insertion and removal at either end. A fixed-capacity queue is still FIFO, but never grows; when full, it returns the new value to the caller.
+
+| Abstraction | Add | Remove | Common uses |
+|---|---|---|---|
+| Stack | Top | Top | Parsing, undo history, DFS |
+| Queue | Back | Front | Task scheduling, BFS, buffering |
+| Deque | Either end | Either end | Sliding windows, consuming from both ends |
+| FixedCapacityQueue | Back | Front | Fixed-memory buffers, backpressure boundaries |
+
+```rust
+use data_structures::{Deque, Queue, Stack};
+
+let mut stack = Stack::new();
+stack.push("first");
+stack.push("last");
+assert_eq!(stack.pop(), Some("last"));
+
+let mut queue = Queue::new();
+queue.enqueue("first");
+queue.enqueue("second");
+assert_eq!(queue.dequeue(), Some("first"));
+
+let mut deque = Deque::new();
+deque.push_front(1);
+deque.push_back(2);
+assert_eq!(deque.pop_back(), Some(2));
+```
+
+Stack iteration runs from top to bottom. Shared iteration over a queue or deque runs from the logical front to the back. These orders come from container semantics, not memory-address order.
+
+## Shared storage: Vector and RingBuffer
+
+### A Stack composed from Vector
+
+`Stack<T>` holds the project's `Vector<T>` and treats its last element as the top. The vector handles contiguous storage, capacity growth, moving elements, and dropping them. The stack provides LIFO operations without implementing another storage layer.
+
+### What is a ring buffer?
+
+A ring buffer (also called a circular buffer) uses a contiguous set of slots as if the ends were connected. When a read or write cursor reaches the last slot, it wraps to index 0. This retains a compact array layout and good cache locality, while avoiding the shifts a simple array queue would need on every front removal.
+
+The project's `RingBuffer<T>` is a private implementation in `foundation`, not a public crate type. Dynamic `Queue<T>`, `Deque<T>`, and `FixedCapacityQueue<T>` compose it and expose different ordering and capacity policies.
+
+Ring buffers also suit device or network input, audio and video processing, circular logs, fixed-size history windows, event loops, and producer/consumer boundaries. A fixed-capacity buffer limits memory use and avoids runtime growth; a dynamic ring buffer can grow when full. This storage does not provide concurrency synchronization. Multithreaded producers and consumers need a concurrency protocol involving locks or atomic cursors and memory ordering; an ordinary container accessed through `&mut` is not a lock-free queue.
+
+### Representation and core state
+
+The buffer stores slots in `Vector<Option<T>>`: `Some(value)` means a slot owns an initialized `T`, and `None` means it is empty. This does not require `T: Default`, and lets the implementation transfer or drop values only from active slots. The buffer also tracks:
+
+- `head`: the physical index of the logical first element;
+- `len`: the number of elements;
+- `capacity`: the number of slots, equal to `slots.len()`.
+
+A logical offset `i` (`0 <= i < len`) maps to physical position `(head + i) mod capacity`. The implementation uses branch-based wrapping to avoid overflow in `head + i`. The back slot for insertion is at logical offset `len`; the last element is at offset `len - 1`.
+
+![Physical slots and logical order in a ring buffer. head points to the logical first element; the queue wraps to slot 0 after the last slot.](../../assets/ring-buffer.svg){#fig-ring-buffer width=92%}
+
+The main invariants are:
+
+1. `0 <= len <= capacity`.
+2. The `len` logical slots starting at `head` are all `Some(T)`.
+3. Slots outside the logical range are `None` and are not borrowed or dropped as elements.
+4. An empty buffer has no accessible endpoint; after its first insertion, both ends refer to that value.
+
+A zero-capacity buffer has no valid slot index. A dynamic buffer grows before its first insertion; a zero-capacity fixed buffer stays empty and rejects every insertion.
+
+### RingBuffer operations
+
+`RingBuffer` is private, but its primitives can be studied through the wrappers' public APIs:
+
+| Operation | Internal behavior | Public wrapper |
+|---|---|---|
+| Create empty | `new()`: no element slots; `head = len = 0` | Each container's `new()` |
+| Preallocate | `try_with_capacity(c)`: allocate `c` empty slots initialized to `None` | `with_capacity` / `try_with_capacity` on queue types |
+| Add at back | `try_push_back(value)`: write to logical back, growing if needed | `Queue::enqueue`, `Deque::push_back` |
+| Add at front | `try_push_front(value)`: move head back one slot and write, growing if needed | `Deque::push_front` |
+| Add to fixed buffer | `try_push_back_fixed(value)`: never grow; return value when full | `try_enqueue` |
+| Read endpoints | `front()`, `back()`: borrow endpoint slots | Queue/deque endpoint methods |
+| Mutate endpoints | `front_mut()`, `back_mut()`: mutable borrow without changing structure | `front_mut`; deque also has `back_mut` |
+| Remove from front | `pop_front()`: take the head value and advance head | `dequeue`, `pop_front` |
+| Remove from back | `pop_back()`: take the logical last slot without moving other values | `Deque::pop_back` |
+| Clear | Repeatedly take and drop front values; keep allocation | Queue/deque `clear` |
+| Iterate | `iter()`, `iter_mut()` traverse across the wrap in logical order | Same-named wrapper methods |
+
+The buffer has no arbitrary-index `get(i)` or `set(i, value)`, nor insertion or removal at arbitrary positions. Use `iter_mut()` to modify all active elements or mutable endpoint references to modify just the ends. The buffer manages ring endpoints efficiently; it is not a general random-access sequence like `Vector`.
+
+### Trace a wraparound
+
+With capacity 5, add A, B, C, then remove A from the front. The slots are `[_, B, C, _, _]`, with `head = 1` and `len = 2`. Add D and E: `[_, B, C, D, E]`, `head = 1`, `len = 4`. Remove B and C: `head = 3`, `len = 2`, and the logical contents are `[D, E]`. Adding F and G wraps the back from slot 4 to slots 0 and 1. Physical state becomes `[F, G, _, D, E]`, while logical order remains `[D, E, F, G]`.
+
+Wrapping changes only the mapping between logical and physical slots; it does not change order. Removing elements does not require moving D or E, so both ends can remain constant-time operations.
+
+### Capacity and growth
+
+`RingBuffer::new()` starts at capacity 0. A dynamic buffer grows when `len == capacity`: the first growth allocates 4 slots, then capacity doubles (4, 8, 16, ...). `with_capacity(c)` initially creates `c` empty slots; later growth occurs only when full. `capacity()` reports the current slot count, not the element count, and the exact future growth sequence is not a stable API guarantee.
+
+Growth allocates and initializes a new array, moves existing values in logical order to indices `0..len`, then resets `head` to zero. If allocation or capacity calculation fails, movement has not begun and the old buffer remains intact. Ordinary dynamic insertion methods panic on failure; `try_` methods return the value and a `TryReserveError`. A fixed-capacity queue never grows and returns the rejected value when full.
+
+Initializing `c` slots takes `O(c)` time and space. Growing a full buffer initializes new slots and moves `n` active values, costing `O(new_capacity)`, or `O(n)` for that growth step under doubling. Insertions are amortized `O(1)`. `clear` keeps the slots and capacity for reuse.
+
+### RingBuffer complexity
+
+Let `n = len` and `c = capacity`.
+
+| Operation | Without growth | Worst case per call | Notes |
+|---|---:|---:|---|
+| Create empty | `O(1)` | `O(1)` | No slots allocated |
+| Create with capacity | `O(c)` | `O(c)` | Allocate slots and write `None` |
+| `len` / `capacity` / empty check | `O(1)` | `O(1)` | Read fields or slot-vector length |
+| Read/mutate endpoints | `O(1)` | `O(1)` | Compute one slot index |
+| Insert at either end | `O(1)` | `O(n)` | A full dynamic buffer must grow and move values |
+| Remove at either end | `O(1)` | `O(1)` | Take one `Option<T>` and update head/length |
+| `clear` | `O(n)` | `O(n)` | Drop values and retain capacity |
+| Iterate | `O(n)` | `O(n)` | Visit active values in logical order |
+| Space | — | `O(c)` | Includes empty slots |
+
+After construction, fixed-capacity insertion has worst-case `O(1)`. Dynamic insertion has an `O(n)` growth step, but a sequence of insertions at either end is amortized `O(1)` under geometric growth.
+
+## Stack: the most recently added item comes out first
+
+### How it works
+
+The top of the stack is the last element of its `Vector`:
+
+- `push(value)` appends to the vector.
+- `pop()` removes from the vector's end.
+- `peek()` / `peek_mut()` access the last element without transferring it.
+- `iter()` reverses the vector slice iterator, reading from top to bottom.
+
+Appending is amortized `O(1)`, with a single `O(n)` growth step; removing and inspecting the top are `O(1)`. Stack does not expose `capacity()`, though construction can request reserved space.
+
+### Stack public API
+
+| Group | API | Meaning and boundary behavior |
+|---|---|---|
+| Create | `new()` | Create an empty stack |
+| Reserve | `with_capacity(n)` | Request space for at least `n` elements; panic on allocation failure |
+| Fallible create | `try_with_capacity(n)` | Return `Result<Stack, TryReserveError>` |
+| State | `len()`, `is_empty()` | Element count or empty state |
+| Add | `push(value)` | Push onto the top; panic if allocation fails |
+| Fallible add | `try_push(value)` | Error retains the value, available with `into_value()` |
+| Remove | `pop()` | Pop the top; return `None` when empty |
+| Inspect | `peek()`, `peek_mut()` | Shared/mutable reference to top; `None` when empty |
+| Clear | `clear()` | Drop all elements |
+| Iterate | `iter()`, `iter_mut()` | Borrow from top to bottom |
+
+`Stack<T>` also implements `Default`, `Extend<T>`, and `FromIterator<T>`. A `for` loop over `&Stack`, `&mut Stack`, or an owned stack yields from top to bottom. `Extend` pushes values in input order, so the last input becomes the new top.
+
+### Example: match delimiters
+
+Push each opening delimiter. For a closing delimiter, pop and check the most recent unmatched opener. Fail if there is no opener or its kind does not match. At the end, the stack must be empty.
+
+```rust
+use data_structures::Stack;
+
+fn delimiters_balanced(input: &str) -> bool {
+    let mut opens = Stack::new();
+    for ch in input.chars() {
+        match ch {
+            '(' | '[' | '{' => opens.push(ch),
+            ')' | ']' | '}' => {
+                let Some(open) = opens.pop() else { return false };
+                let matches = matches!((open, ch), ('(', ')') | ('[', ']') | ('{', '}'));
+                if !matches { return false; }
+            }
+            _ => {}
+        }
+    }
+    opens.is_empty()
+}
+
+assert!(delimiters_balanced("a[(b + c) * {d}]"));
+assert!(!delimiters_balanced("([)]"));
+```
+
+For input length `n`, each delimiter is pushed and popped at most once, so time is `O(n)` and worst-case extra space is `O(n)`. Nested structures require the last opener to be closed first, which is exactly the LIFO rule.
+
+## Ring-buffer algorithms: endpoint operations without shifting
+
+### Queue insertion at the back and removal at the front
+
+Enqueue finds the physical slot for logical offset `len`, replaces `None` with `Some(value)`, and increments `len`. Dequeue takes the value at `head`, sets that slot to `None`, decreases the length, and advances `head` with wraparound. Other elements do not move.
+
+For capacity 5, perform `enqueue(A)`, `enqueue(B)`, `enqueue(C)`, `dequeue()`, `enqueue(D)`, `enqueue(E)`:
+
+| State | Logical order | head | Physical slots `[0,1,2,3,4]` |
+|---|---|---:|---|
+| Enqueue A, B, C | A, B, C | 0 | `[A,B,C,_,_]` |
+| Dequeue A | B, C | 1 | `[_,B,C,_,_]` |
+| Enqueue D, E | B, C, D, E | 1 | `[_,B,C,D,E]` |
+
+If B and C are then removed and F and G added, the back wraps to slot 0. The logical queue remains in order without shifting C, D, or E toward the start of the array.
+
+### Dynamic growth and failure safety
+
+The shared buffer first grows to four slots, then doubles. Growth proceeds as follows:
+
+1. Calculate the new capacity, allocate a new buffer, and initialize its slots.
+2. After allocation succeeds, take values from the old buffer in logical order.
+3. Write those values in order to indices `0..len` in the new buffer.
+4. Switch to the new slot array and reset `head` to zero.
+5. Perform the requested insertion.
+
+Because allocation happens before moving existing elements, allocation failure leaves the old buffer intact. `try_enqueue`, `try_push_front`, and `try_push_back` return an error containing the original value and `TryReserveError`; their ordinary counterparts panic on failure. Growth moves `n` values and takes `O(n)`; geometric growth makes dynamic insertion amortized `O(1)`.
+
+## Queue: first in, first out
+
+### How it works
+
+`Queue<T>` stores a FIFO sequence in a dynamic `RingBuffer<T>`. Enqueue at the back and dequeue at the front update one slot, `head`, or `len`, without moving other elements. `front` and `back` borrow endpoints without changing order.
+
+### Queue public API
+
+| Group | API | Meaning and boundary behavior |
+|---|---|---|
+| Create | `new()` | Empty queue; allocates no slots |
+| Reserve | `with_capacity(n)` | Reserve slots at construction; panic on allocation failure |
+| Fallible create | `try_with_capacity(n)` | Return `TryReserveError` on failure |
+| State | `len()`, `is_empty()`, `capacity()` | Length, empty state, and capacity before growth |
+| Enqueue | `enqueue(value)` | Add at back; panic if growth fails |
+| Fallible enqueue | `try_enqueue(value)` | Return `TryEnqueueError<T>`; queue stays unchanged and value is recoverable |
+| Dequeue | `dequeue()` | Transfer front value; `None` when empty |
+| Inspect front | `front()`, `front_mut()` | Shared/mutable borrow; `None` when empty |
+| Inspect back | `back()` | Shared borrow; `None` when empty |
+| Clear | `clear()` | Drop elements and retain slot buffer |
+| Iterate | `iter()`, `iter_mut()` | Borrow from front to back |
+
+Queue implements `Default`, `Extend<T>`, and `FromIterator<T>`, and supports `IntoIterator` for `&Queue` and an owned `Queue`. Borrowed iteration yields `&T`; consuming iteration transfers values in FIFO order. It does not implement `IntoIterator for &mut Queue`; call `iter_mut()` for mutable iteration.
+
+`TryEnqueueError<T>` provides `error()` to inspect the allocation error, `into_value()` to recover the rejected value, and `into_parts()` to recover both. Use ordinary `enqueue` when allocation failure is unrecoverable for the program; library code or applications that must preserve a task should prefer the fallible method.
+
+### Example: breadth-first search
+
+BFS uses a queue for discovered nodes that have not yet been expanded. Mark a node visited when it is first enqueued, so each node enters the queue at most once. After removing a node, enqueue its unvisited neighbors.
+
+```rust
+use data_structures::Queue;
+
+fn bfs_order(adjacency: &[Vec<usize>], start: usize) -> Vec<usize> {
+    let mut visited = vec![false; adjacency.len()];
+    let mut order = Vec::new();
+    let mut queue = Queue::new();
+    visited[start] = true;
+    queue.enqueue(start);
+
+    while let Some(node) = queue.dequeue() {
+        order.push(node);
+        for &neighbor in &adjacency[node] {
+            if !visited[neighbor] {
+                visited[neighbor] = true;
+                queue.enqueue(neighbor);
+            }
+        }
+    }
+    order
+}
+
+let graph = [vec![1, 2], vec![0, 3], vec![0, 3], vec![1, 2]];
+assert_eq!(bfs_order(&graph, 0), [0, 1, 2, 3]);
+```
+
+On an adjacency-list graph, BFS takes `O(V+E)`; the queue and visited flags use at most `O(V)` extra space. FIFO expands the graph one edge-distance layer at a time, so the first path found to a target has the fewest edges.
+
+## Deque: either end can be the working end
+
+### How it works
+
+`Deque<T>` also uses a dynamic `RingBuffer<T>`. `push_front` writes before the logical head; `push_back` writes after the logical tail. `pop_front` advances `head`, while `pop_back` clears the slot at offset `len-1`. These operations change a constant amount of state and do not move other elements, except when insertion triggers growth.
+
+### Deque public API
+
+| Group | API | Meaning and boundary behavior |
+|---|---|---|
+| Create | `new()`, `with_capacity(n)` | Empty deque; second form reserves slots |
+| Fallible create | `try_with_capacity(n)` | Return `TryReserveError` on failure |
+| State | `len()`, `is_empty()`, `capacity()` | Length, empty state, and capacity |
+| Add at front | `push_front(value)`, `try_push_front(value)` | Panic on growth failure / return error with value |
+| Add at back | `push_back(value)`, `try_push_back(value)` | Panic on growth failure / return error with value |
+| Remove at either end | `pop_front()`, `pop_back()` | Return `None` if that end is empty |
+| Inspect endpoints | `front()`, `front_mut()`, `back()`, `back_mut()` | Shared/mutable references; `None` when empty |
+| Clear | `clear()` | Drop elements and retain slot buffer |
+| Iterate | `iter()`, `iter_mut()` | Logical front to back; iterators can also consume from the back |
+
+Deque implements `Default`, `Extend<T>`, `FromIterator<T>`, and `IntoIterator` for borrowed and owned deques. `extend` calls `push_back` in input order. Shared iteration is double-ended; a consuming iterator can mix `next()` and `next_back()` without yielding a middle element twice. `TryDequePushError<T>` provides the same `error()`, `into_value()`, and `into_parts()` recovery methods as the queue error.
+
+### Example: sliding-window maximum
+
+For each window of length `k`, keep only indices that could still be the maximum, in decreasing value order. Remove expired indices from the front. When a new value arrives, remove from the back every value no greater than it; those values cannot become a future window maximum.
+
+```rust
+use data_structures::Deque;
+
+fn sliding_max(values: &[i32], k: usize) -> Vec<i32> {
+    if k == 0 || k > values.len() { return Vec::new(); }
+    let mut candidates = Deque::<usize>::new();
+    let mut maxima = Vec::new();
+
+    for i in 0..values.len() {
+        while candidates.front().is_some_and(|&index| index + k <= i) {
+            candidates.pop_front();
+        }
+        while candidates.back().is_some_and(|&index| values[index] <= values[i]) {
+            candidates.pop_back();
+        }
+        candidates.push_back(i);
+        if i + 1 >= k {
+            maxima.push(values[*candidates.front().expect("window has a candidate")]);
+        }
+    }
+    maxima
+}
+
+assert_eq!(sliding_max(&[1, 3, -1, -3, 5, 3, 6, 7], 3), [3, 3, 5, 5, 6, 7]);
+```
+
+Each index enters and leaves at most once, so the algorithm takes `O(n)` time and at most `O(k)` extra space. A one-ended queue cannot also remove candidates dominated by the new value, so this algorithm needs a deque.
+
+## FixedCapacityQueue: make fullness explicit
+
+A fixed-capacity queue reuses the ring buffer but chooses its slot count at construction and never grows. It suits circular logs, device input buffers, and system boundaries with a hard memory limit.
+
+### Complete public API
+
+| Group | API | Meaning and boundary behavior |
+|---|---|---|
+| Create | `with_capacity(n)` | Allocate exactly `n` fixed slots; panic on failure |
+| Fallible create | `try_with_capacity(n)` | Return `TryReserveError` on allocation failure |
+| State | `len()`, `capacity()`, `is_empty()`, `is_full()` | Full when `len == capacity`; zero capacity is full |
+| Enqueue | `try_enqueue(value)` | `Ok(())` on success; `Err(value)` when full |
+| Dequeue | `dequeue()` | Transfer front value; `None` when empty |
+| Inspect | `front()`, `front_mut()`, `back()` | Borrow endpoints; `None` when empty |
+| Clear | `clear()` | Drop elements and retain fixed slots |
+| Iterate | `iter()`, `iter_mut()` | Borrow front to back; shared reference supports `for` iteration |
+
+There is no infallible `enqueue`: callers must handle a full queue. The type also has no consuming `IntoIterator`, `Extend`, or `FromIterator`. `try_enqueue` returns the value itself, not an allocation error, because the failure condition is fullness.
+
+```rust
+use data_structures::FixedCapacityQueue;
+
+let mut queue = FixedCapacityQueue::with_capacity(2);
+queue.try_enqueue("A").unwrap();
+queue.try_enqueue("B").unwrap();
+assert!(queue.is_full());
+let rejected = queue.try_enqueue("C").unwrap_err();
+assert_eq!(rejected, "C");
+assert_eq!(queue.dequeue(), Some("A"));
+queue.try_enqueue(rejected).unwrap();
+assert_eq!(queue.iter().copied().collect::<Vec<_>>(), ["B", "C"]);
+```
+
+At capacity 0, `is_full()` is true and every enqueue returns `Err(value)`. When full, the application can buffer and retry, record a drop, or apply backpressure to the producer. The container never silently overwrites an old element.
+
+## Dynamic or fixed-capacity queue?
+
+Dynamic `Queue` and `Deque` grow when more space is needed, which suits workloads with uncertain size or where writes should not be rejected. `FixedCapacityQueue` never grows after initialization and fits systems with a hard resource budget. Waiting or dropping is the caller's policy; the fixed queue makes fullness and the rejected value explicit.
+
+Stack growth comes from its internal `Vector`. `Stack::with_capacity` and dynamic ring-buffer constructors request at least the specified capacity; actual capacity can be larger. Do not treat a particular growth sequence as a stable API.
+
+## Errors, ownership, and iteration
+
+### Ownership transfer
+
+`push` and `enqueue` move values into a container. `pop` and `dequeue` return owned `T` values; `peek`, `front`, and `back` borrow without removing. Mutable endpoint methods allow changing the element but not the queue order. `clear` drops all values owned by the container and retains allocated ring-buffer slots.
+
+### Allocation failure
+
+Ordinary dynamic insertion methods panic if they cannot grow. Methods prefixed with `try_` return an error, leave the container unchanged, and let the caller recover the pending value. `TryReserveError` distinguishes capacity overflow from allocation failure. Fixed-queue insertion does not allocate, so its error means the queue is full and returns the `T` directly.
+
+### Iteration direction
+
+| Type | Shared/mutable iteration | Consuming iteration |
+|---|---|---|
+| Stack | Top to bottom | Top to bottom |
+| Queue | Front to back | FIFO: front to back |
+| Deque | Front to back; double-ended borrowing | Consume from either end, including alternation |
+| FixedCapacityQueue | Front to back | Not provided |
+
+Queue and deque iterators follow logical offsets and do not require physical slots to be contiguous. A consuming iterator transfers only elements not yet consumed. If it is dropped partway through, its remaining elements are dropped by the iterator's owned container.
+
+## Complexity at a glance
+
+Let `n` be the number of elements.
+
+| Operation | Stack | Queue | Deque | FixedCapacityQueue |
+|---|---:|---:|---:|---:|
+| Add | Amortized `O(1)` | Amortized `O(1)` | Amortized `O(1)` | `O(1)` |
+| Remove | `O(1)` | `O(1)` | `O(1)` | `O(1)` |
+| Inspect endpoint | `O(1)` | `O(1)` | `O(1)` | `O(1)` |
+| Iterate | `O(n)` | `O(n)` | `O(n)` | `O(n)` |
+
+A dynamic insertion takes `O(n)` for a growth step; geometric growth makes a sequence of additions amortized `O(1)`. A fixed-capacity queue avoids growth but returns the value when full.
+
+## Source-code tour
+
+- `src/linear/stack.rs`: Stack API and Vector composition. How does the top correspond to the vector's end?
+- `src/linear/stack/traits.rs`: Collection and iteration traits. Why does consuming iteration reverse the vector iterator?
+- `src/linear/queue.rs` and `src/linear/deque.rs`: Endpoint APIs and error policy. Which methods delegate to RingBuffer?
+- `src/linear/fixed_capacity_queue.rs`: Bounded queue behavior. How is the input value returned when full?
+- `src/foundation/ring_buffer.rs`: Slots, wraparound, growth, and endpoint operations. How do `head` and `len` identify active slots?
+- `src/linear/queue/iter.rs` and `src/linear/deque/iter.rs`: Borrowed and consuming iterators. How does double-ended consumption avoid reading the middle twice?
+- `src/foundation/errors.rs`: Recoverable allocation and value-preserving errors. How can a rejected value be recovered?
+
+## Exercises
+
+1. Starting with an empty queue of capacity 5, enqueue A, B, C, dequeue once, then enqueue D and E. Record `head`, `len`, and physical slots at each step.
+2. Extend the delimiter checker to ignore delimiters inside quoted strings. What additional state must the stack or parser track?
+3. Use a queue to assign tasks to three service windows. Compare the ordering guarantees of one shared queue and a separate queue per window.
+4. Trace the deque of candidate indices for increasing, decreasing, and repeated-value inputs to the sliding-window algorithm.
+5. Use `FixedCapacityQueue::with_capacity(0)` to inspect `is_full` and enqueue behavior, then design a retry or backpressure policy.
+6. With a type that counts drops, compare `clear`, dropping a partially consumed iterator, and fully consuming an iterator.
+
+## Summary
+
+Stack adapts `Vector` to a LIFO interface. Queue and Deque use ring-buffer slots so endpoint operations do not move other elements. FixedCapacityQueue reuses the same implementation while making fullness explicit. These containers differ in ordering, capacity policy, borrowing APIs, consuming-iterator direction, and error handling.

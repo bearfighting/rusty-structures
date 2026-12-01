@@ -1,0 +1,235 @@
+# Linked lists: singly owned, doubly linked
+
+A linked list divides a sequence into separately allocated nodes and represents their order with links. Nodes need not be adjacent in memory, and insertion or removal does not shift later elements as an array would. The tradeoff is that each node needs link fields, and finding a position still requires walking from an endpoint.
+
+This project provides `SinglyLinkedList<T>` and `DoublyLinkedList<T>`. Both own their elements and track the head, tail, and length. They differ in whether nodes store backward links, which determines whether the tail can be removed in constant time.
+
+::: {.callout-tip}
+## After this chapter, you should be able to
+
+- Draw the head and tail state for empty, single-node, and multi-node lists.
+- Explain how a forward `Box` chain owns nodes and how a non-owning tail pointer speeds up tail access.
+- Explain why a singly linked list cannot remove its tail in constant time and how a doubly linked list can.
+- Trace iterator borrowing boundaries and ownership transfer in consuming iterators.
+- Explain why list destructors disconnect links one node at a time.
+:::
+
+## Compare the interfaces
+
+```rust
+use data_structures::{DoublyLinkedList, SinglyLinkedList};
+
+let mut singly = SinglyLinkedList::new();
+singly.push_back("B");
+singly.push_front("A");
+singly.push_back("C");
+assert_eq!(singly.front(), Some(&"A"));
+assert_eq!(singly.back(), Some(&"C"));
+assert_eq!(singly.pop_front(), Some("A"));
+
+let mut doubly = DoublyLinkedList::new();
+doubly.push_back(1);
+doubly.push_back(2);
+assert_eq!(doubly.pop_back(), Some(2));
+```
+
+| Operation | Singly linked | Doubly linked |
+|---|---|---|
+| Length and empty state | `len()`, `is_empty()` | `len()`, `is_empty()` |
+| Add at either end | `push_front`, `push_back` | `push_front`, `push_back` |
+| Remove from front | `pop_front()` | `pop_front()` |
+| Remove from back | Not provided | `pop_back()` |
+| Inspect endpoints | `front/back` and mutable variants | `front/back` and mutable variants |
+| Clear | `clear()` | `clear()` |
+| Iteration | Forward shared, mutable, and consuming | Forward shared/mutable; shared and consuming iterators are double-ended |
+| Common traits | `Default`, `Clone`, `FromIterator`, `Extend`, `IntoIterator` | Similar traits |
+
+The missing `pop_back` on the singly linked list is a structural constraint: the tail pointer reaches the last node, but that node cannot find its predecessor. Removing the last node would first require walking from the head to the penultimate node, which costs `O(n)`; the current API does not provide this operation.
+
+## Node ownership and invariants
+
+Both lists use `Option<Box<Node<T>>>` in each node's `next` link to own the following node. A `Box` points to a stable heap address, so moving the list object does not move its nodes. Each list also keeps a non-owning tail pointer so tail operations do not need to walk the entire list.
+
+A singly linked list node can be simplified as:
+
+```text
+Node { value, next: Option<Box<Node>> }
+List { head: Option<Box<Node>>, tail: Option<NonNull<Node>>, len }
+```
+
+A doubly linked node has an additional non-owning `prev` pointer. Only the `next` chain owns nodes; `prev` and `tail` point to nodes that remain owned by the chain from the head.
+
+![A singly linked list connects nodes with forward owning links; a doubly linked list also stores non-owning backward links.](../../assets/list-links.svg){#fig-list-links width=100%}
+
+Both implementations must maintain these conditions:
+
+1. When `len == 0`, `head` and `tail` are empty; when `len > 0`, both point to live nodes.
+2. Following `next` from `head` visits exactly `len` nodes and ends at `tail`.
+3. The tail node's `next` is empty; in a doubly linked list, the head node's `prev` is empty.
+4. In a doubly linked list, forward and backward links between adjacent nodes agree.
+
+### Track endpoint state
+
+Consider `push_back(A)`, `push_back(B)`, and `pop_front()`. Brackets denote nodes; `next` owns the following node, while `tail` is only a non-owning pointer.
+
+```text
+Empty:       head = None                         tail = None   len = 0
+Add A:       head → [A] ← tail                                len = 1
+Add B:       head → [A] → [B] ← tail                         len = 2
+Remove A:    head ─────────→ [B] ← tail                      len = 1
+Remove B:    head = None                         tail = None   len = 0
+```
+
+A doubly linked list must also keep backward links correct: the new head's `prev` and the new tail's `next` must be empty. The single-node case is important because the only node is both head and tail. Removing it must clear both endpoints.
+
+## Singly linked list endpoint operations
+
+### Push and pop at the front
+
+`push_front(x)` creates a node, links the old head after it, then makes the new node the head. If the list was empty, the new node is also the tail. This changes a constant number of fields and takes `O(1)`.
+
+`pop_front()` takes the head node's `Box`, adopts its `next` as the new head, and returns the removed value. If the list becomes empty, it clears `tail` too. This also takes `O(1)`.
+
+### Push at the back
+
+With a tail pointer, `push_back(x)` links the new node directly from the tail and updates `tail`. For an empty list, the new node becomes both head and tail, so insertion at either end takes `O(1)`.
+
+Rust cannot safely borrow and mutate the tail node through the stored raw pointer, so this local operation uses `unsafe`. Its safety argument is that the tail pointer always points to the last node owned by the head chain, `&mut self` prevents other concurrent mutable access, and the node is alive when its link is written. Every structural change must preserve the tail pointer's validity.
+
+## Removing from the back of a doubly linked list
+
+The tail node stores `prev`, so `pop_back()` can reach its predecessor directly. With multiple nodes, the implementation takes the predecessor's owning `next` link, makes the predecessor the new tail, and returns the removed value. The single-node case clears both endpoints and sets the length to zero.
+
+```text
+Before:     head → [A] ⇄ [B] ⇄ [C] ← tail
+Remove C:   head → [A] ⇄ [B] ← tail       returns C
+```
+
+Push, pop, and endpoint access at either end take `O(1)`. A singly linked list cannot do the same with only a tail pointer because it has no backward link from C to B.
+
+## Examples
+
+### A FIFO work queue with a singly linked list
+
+A queue accepts new jobs at the back and removes the oldest job from the front. Both `push_back` and `pop_front` take `O(1)`:
+
+```rust
+use data_structures::SinglyLinkedList;
+
+let mut jobs = SinglyLinkedList::new();
+jobs.push_back("compile");
+jobs.push_back("test");
+jobs.push_back("package");
+
+assert_eq!(jobs.pop_front(), Some("compile"));
+assert_eq!(jobs.pop_front(), Some("test"));
+jobs.push_back("deploy");
+assert_eq!(jobs.pop_front(), Some("package"));
+assert_eq!(jobs.pop_front(), Some("deploy"));
+assert_eq!(jobs.pop_front(), None);
+```
+
+Endpoint operations do not move other elements. If an application also needs a capacity limit, cache-friendly contiguous storage, or a queue-specific API, a ring buffer is often a better fit. A linked list is not automatically the best queue implementation.
+
+### Read one sequence from both ends
+
+A doubly linked list's shared iterator can alternate between its front and back. The iterator tracks `remaining`, so it stops when its cursors meet instead of yielding the middle element twice:
+
+```rust
+use data_structures::DoublyLinkedList;
+
+let mut path = DoublyLinkedList::new();
+path.push_back("entrance");
+path.push_back("hall");
+path.push_back("study");
+path.push_back("exit");
+
+let mut ends = path.iter();
+assert_eq!(ends.next(), Some(&"entrance"));
+assert_eq!(ends.next_back(), Some(&"exit"));
+assert_eq!(ends.next(), Some(&"hall"));
+assert_eq!(ends.next_back(), Some(&"study"));
+assert_eq!(ends.next(), None);
+```
+
+To test for a palindrome, compare endpoint pairs. Elements need not implement `Eq` if the application can provide its own comparison rule.
+
+### Borrowed and consuming iteration
+
+A shared iterator borrows elements, so the list remains usable. A consuming iterator takes ownership of the list and yields its elements:
+
+```rust
+use data_structures::SinglyLinkedList;
+
+let mut values = SinglyLinkedList::new();
+values.push_back(2);
+values.push_back(4);
+values.push_back(6);
+
+let doubled: Vec<_> = values.iter().map(|value| value * 2).collect();
+assert_eq!(doubled, vec![4, 8, 12]);
+assert_eq!(values.front(), Some(&2));
+
+let owned: Vec<_> = values.into_iter().collect();
+assert_eq!(owned, vec![2, 4, 6]);
+```
+
+Consuming iteration can convert a list into another container or hand its elements to later processing. It does not clone elements, but the list cannot be used after its ownership has moved.
+
+## Iterators and ownership
+
+Shared iterators yield `&T`; mutable iterators yield non-overlapping `&mut T`; consuming iterators move out `T` values one at a time. Both list types support ordered traversal and `IntoIterator`. Shared and consuming iterators for the doubly linked list are also double-ended.
+
+While an iterator borrows the list, Rust prevents structural mutation of that list. A singly linked iterator tracks the next node and the number of remaining elements. A doubly linked shared iterator also tracks the tail; its `remaining` count ensures the cursors stop when they meet.
+
+## Destruction and long chains
+
+Dropping the head node directly may recursively drop the entire `Box` chain: each node's destruction drops its `next` node. A very long list can create a deep call chain. Both implementations avoid this by repeatedly taking the head node, disconnecting its `next` link, and continuing with the next node. The doubly linked list's `prev` and `tail` pointers do not own nodes and are not part of recursive destruction.
+
+## Complexity at a glance
+
+Let `n` be the number of nodes.
+
+| Operation | Singly linked | Doubly linked |
+|---|---:|---:|
+| `push_front` / `pop_front` | `O(1)` | `O(1)` |
+| `push_back` | `O(1)`, with a tail pointer | `O(1)` |
+| `pop_back` | Not provided; `O(n)` if implemented by traversal | `O(1)` |
+| `front` / `back` | `O(1)` | `O(1)` |
+| Iterate or find index i | `O(n)` | `O(n)` |
+
+Each node is allocated separately and contains link fields, so lists have allocation and space overhead. The insertion advantage usually assumes that the position is already available as a node or cursor; finding a position by index still takes `O(n)`. This project focuses on endpoint operations and does not expose arbitrary node cursors.
+
+## When to choose a list or a Vector
+
+Lists fit workloads that repeatedly add or remove elements at the ends, or consume nodes one at a time. If a program mainly reads by index, traverses repeatedly, or processes elements in cache-friendly batches, prefer `Vector<T>` in most cases. Contiguous storage gives `O(1)` indexed access and amortized `O(1)` appends. A list avoids moving elements during relinking, but allocates each node separately and indexed lookup remains `O(n)`.
+
+| Need | Better fit | Reason |
+|---|---|---|
+| Frequent indexed reads or writes | `Vector<T>` | Contiguous storage and `O(1)` indexed access |
+| Repeated insertion/removal at the front | A linked list | `O(1)` endpoint operations without shifting other elements |
+| Frequent operations at both ends | `DoublyLinkedList<T>` | Both ends take `O(1)` |
+| Append at the back, then traverse in order | Usually `Vector<T>` | Amortized `O(1)` append, fewer allocations, better locality |
+| Relink locally after locating a node | A list API with cursors | This project does not expose node cursors |
+
+“Insertion and removal are `O(1)` at a known position” counts relinking only, not the traversal needed to find that position. This project also keeps nodes and links private, so it does not expose stable node handles or cursors. The complexity claims here apply to public endpoint operations.
+
+## Source-code tour
+
+- `src/list/singly_linked.rs`: nodes, endpoint state, and operations. Which methods must update `tail`?
+- `src/list/singly_linked/iter.rs`: iteration modes. How does each iterator move forward?
+- `src/list/doubly_linked.rs`: backward links and local `unsafe`. How can `pop_back` safely reach the predecessor?
+- `src/list/doubly_linked/iter.rs`: double-ended iterators. How does `remaining` prevent duplicate yields?
+- The `Drop` implementations: iterative chain teardown. Why disconnect `next` before dropping each node?
+
+## Exercises
+
+1. Draw `head`, `tail`, and `next` for empty, single-node, and two-node lists; include `prev` for a doubly linked list.
+2. Call `pop_front()` twice on `[A, B, C]`. Record the length and endpoints. Why clear `tail` when the last node is removed?
+3. Call `pop_back()` on `[A, B, C]` in a doubly linked list. List each link change and the returned value.
+4. Call `next()`, `next_back()`, then `next()` on a double-ended iterator. How does `remaining` change, and when must it return `None`?
+5. Explain why a linked list is useful for studying node ownership but may be a poor default for frequent indexed access.
+
+## Summary
+
+A singly linked list connects nodes with a forward owning chain. Its tail pointer makes appending and reading the back constant time, but it cannot remove the back in constant time. A doubly linked list adds non-owning backward links to support efficient operations at both ends. Correctness of raw pointers and `unsafe` relies on nodes remaining owned by the forward `Box` chain, timely tail updates, and exclusive mutable access. Iteration and destruction must respect the same ownership relationships.

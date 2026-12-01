@@ -1,0 +1,205 @@
+# Range queries and connectivity
+
+Array-range problems often require repeated sums, minima, or other aggregates. Scanning each element costs `O(n)` per query. Fenwick trees, segment trees, and sparse tables organize partial results to answer queries faster. Disjoint sets solve a different problem: merging sets dynamically and checking whether two elements are connected.
+
+All range APIs in this chapter use half-open ranges `start..end`: they include `start` and exclude `end`. A valid range satisfies `start <= end <= len`, but empty-range behavior differs by structure; check each API.
+
+::: {.callout-tip}
+## After this chapter, you should be able to
+
+- Distinguish disjoint-set merge/connectivity problems from sequence range aggregation.
+- Derive how a Fenwick tree uses the lowest set bit to aggregate prefixes.
+- Explain how a segment tree decomposes an arbitrary range into a small number of node ranges.
+- Explain why lazy updates must define how updates affect aggregates and how updates compose.
+- Determine whether a sparse table supports an aggregate, especially its idempotence and static-data requirements.
+:::
+
+## Disjoint sets: track disjoint groups
+
+`DisjointSet::new(n)` creates singleton sets for each element in `0..n`. `find(x)` returns the representative and compresses the search path. `union(a,b)` merges two sets, attaching the smaller tree under the larger by size.
+
+```rust
+use data_structures::DisjointSet;
+
+let mut sets = DisjointSet::new(5);
+assert_eq!(sets.union(0, 1), Some(true));
+assert_eq!(sets.union(1, 2), Some(true));
+assert_eq!(sets.connected(0, 2), Some(true));
+assert_eq!(sets.component_count(), 3);
+```
+
+`parent[x]` points to a parent; a root satisfies `parent[root] == root`. Only the `size` at roots is meaningful, and `components` equals the number of roots. Path compression and union by size give amortized `O(α(n))` cost over a sequence of operations, where `α` is the very slowly growing inverse Ackermann function. Space is `O(n)`.
+
+If an index is out of bounds, `find` returns `None`; `union` and `connected` also return `None` for invalid inputs. Merging elements already in the same set returns `Some(false)` and does not reduce the component count. A disjoint-set structure cannot split sets or maintain member order.
+
+### Example: merge duplicate account groups
+
+During account import, external rules may confirm that two user records belong to the same person. A disjoint-set structure can merge these relationships and check connectivity. It does not store names or list all members of a group:
+
+```rust
+use data_structures::DisjointSet;
+
+let mut accounts = DisjointSet::new(5); // Five records in this import batch
+accounts.union(0, 3); // Same verified email
+accounts.union(1, 3); // Same phone number
+accounts.union(2, 4); // Another duplicate-account group
+
+assert_eq!(accounts.connected(0, 1), Some(true));
+assert_eq!(accounts.connected(0, 2), Some(false));
+assert_eq!(accounts.component_count(), 2);
+```
+
+If a mistaken merge is discovered later, an ordinary disjoint-set structure cannot undo it; use a rollback variant or an offline timeline algorithm. A representative is an internal label, not a permanent account ID.
+
+## Algebra shared by range structures
+
+A range query often folds a sequence into one value. If a range can be split and recombined, the aggregate should usually be associative: `(a ⊕ b) ⊕ c = a ⊕ (b ⊕ c)`. To define a result for an empty range, it also needs an identity `e` such that `e ⊕ a = a ⊕ e = a`. Together these form a monoid.
+
+The project's `Monoid` trait represents a total associative operation with a type-level `identity` and `combine`. `TryMonoid` allows combination to return an error. Rust's type system cannot verify these algebraic laws; implementors must uphold the contract. Segment trees can also use non-commutative operations; queries preserve left-to-right combination order.
+
+## Fenwick tree: bitwise blocks for prefix sums
+
+`FenwickTree` stores `i64` sums and supports point increments plus prefix and range sums. It uses one-based indices internally to store partial sums. `i & -i` (written with `wrapping_neg` in code) extracts the lowest set bit, which determines the covered range and how far a prefix query jumps backward.
+
+For `[3, -2, 5, 4]`, `prefix_sum(3)` represents `0..3` and returns 6. `range_sum(1,4)` is `prefix(4)-prefix(1)` and returns 7.
+
+```rust
+use data_structures::FenwickTree;
+
+let mut sums = FenwickTree::from_values(&[3, -2, 5, 4]);
+assert_eq!(sums.prefix_sum(3), Some(6));
+assert_eq!(sums.range_sum(1, 4), Some(7));
+sums.add(1, 6); // Increase position 1 by 6
+assert_eq!(sums.range_sum(1, 4), Some(13));
+```
+
+`from_values` takes `O(n)`. Point `add`, prefix sum, and range sum take `O(log n)`; space is `O(n)`. This API expresses increments, not arbitrary point assignment. Out-of-bounds indices or ranges not satisfying `start <= end <= len` return `None`; an empty range returns 0. Intermediate and final sums must fit in `i64`; this implementation does not report overflow.
+
+This structure fits counts that change only by increments, such as hourly traffic. If an hour gains 12 visits, call `add(hour, 12)`. To set its count to a target, read the old value and add the difference, or use a segment tree with point assignment.
+
+## Segment tree: range decomposition and point assignment
+
+`SegmentTree<T>` stores leaves in a flat array padded to a power of two; unused leaves contain the aggregate identity. Each parent stores the aggregate of its left and right ranges. Building takes `O(n)`; point `set` and range `query` take `O(log n)`; space is `O(n)`.
+
+A half-open query moves both endpoints toward the root. When a node's range lies entirely inside the target, its aggregate is added to the result. Left and right results accumulate separately so non-commutative operations remain in their original order.
+
+![A query over half-open range 2..7 can be assembled from several complete segment-tree node ranges.](../../assets/range-decomposition.svg){#fig-range-decomposition width=100%}
+
+```rust
+use data_structures::SegmentTree;
+
+let mut sums = SegmentTree::from_values(&[2, 4, -1, 6, 3])?;
+assert_eq!(sums.range_sum(1, 4)?, Some(9));
+sums.set(2, 5)?;
+assert_eq!(sums.range_sum(1, 4)?, Some(15));
+# Ok::<(), data_structures::SumOverflow>(())
+```
+
+This sum uses checked `i64` addition; overflow returns `SumOverflow`. `set` computes the new aggregates along the update path first and leaves the tree unchanged if any step fails. A valid empty range returns the identity; an out-of-bounds or reversed range returns `Ok(None)`. This is the error protocol of this `SegmentTree` implementation and does not apply to the Fenwick tree.
+
+Custom aggregate types can implement `Monoid` or `TryMonoid`. The aggregate must satisfy associativity and identity requirements. For directional operations, left-to-right order still matters.
+
+## Lazy segment tree: defer whole-range updates
+
+Updating each leaf individually in a range can be slow. `LazySegmentTree<S>` lets callers define these parts through `LazySegmentTreeSpec`:
+
+- The `Value` and `Update` types.
+- Aggregate `combine` and identity `identity`.
+- How an update affects an aggregate over `segment_len` elements: `apply`.
+- How updates compose in time order, `compose(old, new)` (old first, then new).
+
+When a query or update fully covers a node's range, the tree updates its aggregate and stores a pending tag. It pushes the tag to children only when a later operation descends into subranges. Typical range updates and queries take `O(log n)`; building and space take `O(n)`.
+
+For range addition with range-sum aggregation, adding `delta` to each of `m` values increases the sum by `delta*m`; two additions compose by addition. For non-commutative updates (such as combining assignment and addition), define composition order precisely. The specification must also make `apply` consistent with `combine` and choose an overflow policy.
+
+Lazy-tree `query` takes `&mut self` because it may push pending tags down. The logical values do not change, but the internal representation can. Invalid ranges return `None`; a valid empty range returns `identity`. Empty-tree `query(0,0)` and empty updates are also defined.
+
+### Full specification example: range pricing and total
+
+`RangeAddSum` defines adding `delta` to every value in a range and querying the range sum. For a covered segment of length `m`, the sum increases by `delta × m`; two additions compose to their sum:
+
+```rust
+use data_structures::{LazySegmentTree, LazySegmentTreeSpec};
+
+struct RangeAddSum;
+impl LazySegmentTreeSpec for RangeAddSum {
+    type Value = i64;
+    type Update = i64;
+    fn identity() -> i64 { 0 }
+    fn combine(left: &i64, right: &i64) -> i64 { left + right }
+    fn apply(delta: &i64, sum: &i64, segment_len: usize) -> i64 {
+        sum + delta * segment_len as i64
+    }
+    fn compose(old: &i64, new: &i64) -> i64 { old + new }
+}
+
+let mut hourly_rates = LazySegmentTree::<RangeAddSum>::from_values(&[10, 10, 10, 10]);
+hourly_rates.update_range(1, 4, 3).unwrap();
+assert_eq!(hourly_rates.query(0, 4), Some(49));
+hourly_rates.update_range(2, 3, 5).unwrap();
+assert_eq!(hourly_rates.query(2, 4), Some(31));
+```
+
+This specification assumes `i64` arithmetic does not overflow. Production code with unbounded inputs should use checked arithmetic or a wider number type. If assignment and addition are mixed, `compose(old, new)` must encode “old first, new second”; simple addition is not enough.
+
+## Sparse table: static queries with idempotence
+
+`SparseTable<T, O>` precomputes ranges of power-of-two lengths. It suits immutable data with many minimum or maximum queries. Construction time and space are `O(n log n)`; a non-empty range query is `O(1)`. Updates are not supported.
+
+A query covers the target with two power-of-two ranges that may overlap. Because overlapping elements are combined twice, the operation must be idempotent: `combine(x,x) = x`. It must also be associative so precomputed blocks can be combined. Minimum and maximum satisfy these properties; sum is not idempotent and cannot use this constant-time query method.
+
+The sparse table requires `start < end <= len`. Empty, out-of-bounds, and reversed ranges return `None`. If data changes, rebuild the table.
+
+```rust
+use data_structures::range::{Maximum, Minimum, SparseTable};
+
+let daily_low = [11, 7, 9, 3, 8, 6];
+let minima = SparseTable::new(&daily_low, Minimum);
+let maxima = SparseTable::new(&daily_low, Maximum);
+assert_eq!(minima.query(1, 5), Some(3));
+assert_eq!(maxima.query(1, 5), Some(9));
+```
+
+This suits static historical data: spend `O(n log n)` on preprocessing, then answer many min/max queries in `O(1)`. If a temperature record changes, the table has no update API and must be rebuilt. For dynamic updates, choose a segment tree or another structure.
+
+## Compare the structures
+
+| Structure | Update | Query | Main requirement | Empty range |
+|---|---|---|---|---|
+| DisjointSet | Merge sets | Check connectivity | Fixed integer domain; cannot split | Not applicable |
+| FenwickTree | Point increment | Prefix/range sum | No `i64` overflow in intermediate values | Returns 0 |
+| SegmentTree | Point assignment | General associative aggregate | Monoid; may report aggregation errors | Returns identity |
+| LazySegmentTree | Range update | General aggregate query | Update specification matches aggregate | Identity/no-op |
+| SparseTable | No updates | Static range aggregate | Associative and idempotent | Returns `None` |
+
+### Choose based on the update pattern
+
+| Task | Consider first | Poor fit when |
+|---|---|---|
+| Merge connectivity groups and check membership | `DisjointSet` | Need to split groups or list ordered members |
+| Point increments and frequent prefix sums | `FenwickTree` | Need minima or arbitrary point assignment |
+| Point assignment and general range aggregation | `SegmentTree` | Only simple prefix sums are needed and lower constants matter |
+| Range updates and aggregate queries | `LazySegmentTree` | Updates cannot be specified consistently as algebraic actions |
+| Many queries over immutable range extrema | `SparseTable` | Operation is non-idempotent, such as sum, or data changes |
+
+## Source-code tour
+
+- `src/range/disjoint_set.rs`: path compression and union by size. Why is a representative not a stable ID?
+- `src/range/fenwick.rs`: bitwise blocks and prefix jumps. How does `index & -index` determine the covered range?
+- `src/range/segment_tree.rs`: flat tree, left/right accumulation, checked aggregation. How does a failed update preserve the old state?
+- `src/range/lazy_segment_tree.rs`: pending tags, update application, and composition. Why does old/new order matter?
+- `src/range/sparse_table.rs`: power-of-two preprocessing and constant-time queries. Why does overlap require idempotence?
+- `src/algebra/monoid.rs` and `src/algebra/try_monoid.rs`: algebraic contracts. Which laws cannot a trait verify?
+
+## Exercises
+
+1. Start with six singleton sets and call `union(0,1)`, `union(2,3)`, and `union(1,3)`. Draw parent/size state and count components.
+2. For Fenwick values `[3,-2,5,4]`, expand the internal indices and covered ranges visited by `prefix_sum(4)`.
+3. Decompose range `2..7` into segment-tree node ranges. Why do the selected ranges cover the target exactly without overlap?
+4. Apply range addition by 5, then by 2. Write the result of `compose(old,new)`. Why is a single addend insufficient if the second update assigns 0?
+5. Query the minimum of `1..5` in `[7,2,9,4,6]`. Identify the overlapping sparse-table blocks and explain why the duplicate element does not affect the minimum.
+6. Explain why changing one value invalidates precomputed sparse-table results.
+
+## Summary
+
+Disjoint sets maintain dynamic connectivity with representatives and merge strategies. Fenwick trees organize prefix sums with bit operations; segment trees compose ranges for general updates and queries; lazy segment trees defer whole-range updates; sparse tables trade preprocessing for constant-time static idempotent queries. Range boundaries, algebraic laws, and overflow behavior are part of each API's semantics.

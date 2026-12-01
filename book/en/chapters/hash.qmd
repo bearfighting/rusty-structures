@@ -1,0 +1,159 @@
+# Hash maps and sets
+
+A hash table maps keys to buckets with a hash function, then checks key equality within a bucket. It is useful for lookup and updates by key, but does not maintain key order. This project's `HashMap<K, V, S>` uses separate chaining: each bucket is a small `Vector` of key-value pairs. `HashSet<T, S>` reuses the map implementation.
+
+::: {.callout-tip}
+## After this chapter, you should be able to
+
+- Distinguish the roles of hash values, bucket indices, and key equality.
+- Trace lookup, replacement, removal, and growth in a collision bucket.
+- Explain how the load factor affects bucket count and collision costs.
+- Describe how `Hash`, `Eq`, and `Borrow` support correct and flexible key lookup.
+- Distinguish expected `O(1)` from worst-case `O(n)` when collisions cluster.
+:::
+
+## Start with maps and sets
+
+A map associates keys with values, such as usernames with scores. A set records whether an element is present, for example for deduplication or marking visited elements.
+
+```rust
+use data_structures::{HashMap, HashSet};
+
+let mut scores = HashMap::new();
+scores.insert("Ada", 10);
+scores.insert("Linus", 20);
+assert_eq!(scores.get("Ada"), Some(&10));
+assert_eq!(scores.remove("Linus"), Some(20));
+
+let mut seen = HashSet::new();
+assert!(seen.insert("red"));
+assert!(!seen.insert("red"));
+assert!(seen.contains("red"));
+```
+
+Inserting an existing map key replaces its value and returns the old value, while retaining the key already stored. Set insertion returns `true` only if the element was not already present. Iteration order for both structures is arbitrary; do not rely on an order observed in one run.
+
+## API map
+
+| Need | HashMap | HashSet |
+|---|---|---|
+| Create | `new()`, `with_capacity(n)` | Same constructors |
+| Insert or update | `insert(key, value) -> Option<V>` | `insert(value) -> bool` |
+| Query | `get`, `get_mut`, `get_key_value`, `contains_key` | `get`, `contains` |
+| Remove | `remove`, `remove_entry` | `remove`, `take` |
+| Capacity | `len`, `capacity`, `bucket_count` | Same |
+| Iterate | Key-value pairs, arbitrary order | Values, arbitrary order |
+| Custom hasher | `with_hasher`, `with_capacity_and_hasher` | Same constructors |
+
+Map queries such as `HashMap::get` support borrowed lookup. For example, if a `String` is stored as a key, a compatible `str` can be used for lookup without allocating a new `String`. The stored key and query form must have consistent hashing and equality semantics.
+
+### Example: count request paths and deduplicate requests
+
+A web service can use a map to count requests per path and a set to record idempotency keys already processed. The owned keys are strings, but lookup can borrow `&str`:
+
+```rust
+use data_structures::{HashMap, HashSet};
+
+let paths = ["/", "/api/items", "/", "/api/items", "/login"];
+let mut hits: HashMap<String, usize> = HashMap::with_capacity(8);
+for path in paths {
+    let next = hits.get(path).copied().unwrap_or(0) + 1;
+    hits.insert(path.to_owned(), next);
+}
+assert_eq!(hits.get("/api/items"), Some(&2));
+
+let mut processed = HashSet::new();
+assert!(processed.insert(String::from("request-7f2")));
+assert!(!processed.insert(String::from("request-7f2")));
+assert!(processed.contains("request-7f2"));
+
+let mut report: Vec<_> = hits.iter().map(|(path, &count)| (path.as_str(), count)).collect();
+report.sort_unstable_by(|left, right| left.0.cmp(right.0));
+assert_eq!(report, [("/", 2), ("/api/items", 2), ("/login", 1)]);
+```
+
+The count update uses `get` followed by `insert` to make “read the old count, write the new count” explicit. Hash iteration is unstable, so sort before producing the report. Sorting is needed for stable display or serialization, not before every lookup. A real idempotency workflow must put “check and record” and the business side effect in the same transaction boundary; a standalone `HashSet` does not provide transactional concurrency guarantees.
+
+## From a key to a bucket
+
+Let `m` be the number of buckets and `k` a key. The hash builder produces `h(k)`; the implementation computes the bucket index as `h(k) % m`. Hashing narrows the candidates but does not prove that two keys are equal. The bucket still compares keys using `Eq`.
+
+Different keys can have the same bucket index; that is a collision, not equality. Conversely, if `a == b`, they must produce the same hash. Otherwise equal keys could land in different buckets, breaking lookup and deduplication.
+
+![A separate-chaining hash table: multiple keys can share a bucket, where lookup compares keys in sequence.](../../assets/hash-buckets.svg){#fig-hash-buckets width=100%}
+
+## Insert, lookup, and removal
+
+### Insert or update
+
+`insert(key, value)` computes the bucket index and scans that bucket:
+
+1. If it finds an equal key, replace the old value, return `Some(old_value)`, and keep the length unchanged.
+2. If the bucket does not contain the key, calculate the length after insertion.
+3. If the new length exceeds the current capacity threshold, grow the table and redistribute its existing entries.
+4. Recompute the bucket index using the new bucket count, add the key-value pair, increment the length, and return `None`.
+
+Recomputing the bucket index matters: growth changes the bucket count, so an old index cannot be reused.
+
+### Lookup
+
+Lookup uses the same hasher and bucket count to select one bucket, then compares keys in that bucket. With a controlled load factor and a good hash distribution, it checks few entries on average. If every key lands in one bucket, lookup may scan all `n` entries.
+
+### Removal
+
+Removal scans the target bucket, removes the matching pair from its vector, and decrements the total length. `remove` returns only the value; `remove_entry` returns both key and value. Removal does not shrink the bucket array, so it does not immediately reallocate the whole table.
+
+## Collisions and growth
+
+This implementation stores colliding entries in a small vector per bucket rather than using open addressing. Let `n` be the number of elements and `m` the number of buckets. The load factor is `α = n / m`. The table maintains an upper threshold near `0.75`: with 8 buckets it can hold 6 entries; before adding a seventh new entry, it doubles the bucket count to 16. Collisions can still make an individual bucket longer than average.
+
+During growth, the implementation first visits existing entries, counts how many will go to each new bucket, and reserves space in each bucket. After allocation succeeds, it moves entries to their new buckets. New indices use the new bucket count; total length and key-value associations remain unchanged. Redistribution processes all current entries and costs `O(n)`. Geometric growth gives insertion amortized expected `O(1)`, assuming the hash distribution is not heavily skewed.
+
+Note that `capacity()` is the number of entries the table can hold before its next growth, not the number of buckets. `bucket_count()` returns the bucket count.
+
+## Key requirements and hash builders
+
+Keys must implement `Hash + Eq`, and the two must agree: equal keys must hash equally. If a key changes internally in a way that changes its `Hash` or `Eq` results after insertion, the table cannot guarantee that it will still be found in the correct bucket. Key fields should keep their hash semantics stable while stored.
+
+The type parameter `S: BuildHasher` constructs hashers; the default is randomized `RandomState`. A custom builder can serve specialized uses, but a weaker hash strategy can make malicious inputs more likely to cause concentrated collisions. The builder is fixed for the lifetime of the map; replacing it requires recomputing hashes and moving every entry.
+
+## How HashSet reuses HashMap
+
+`HashSet<T, S>` stores membership using `HashMap<T, (), S>`. Insertion, lookup, collisions, bucket growth, and removal delegate to the map; the set layer adjusts the return-value semantics. In addition to `insert`, `contains`, and `remove`, it provides `is_disjoint` and `is_subset`. These relationship operations perform lookups for each element and cost roughly the set size multiplied by the cost of a membership query.
+
+This composition gives maps and sets consistent hashing rules without maintaining two bucket implementations. For broader operations such as set union, make iteration-order and hasher constraints explicit; a hash set is not a sorted set.
+
+## Complexity at a glance
+
+Let `n` be the number of entries and `b` the number of entries scanned in a bucket.
+
+| Operation | Average/expected | Worst case | Notes |
+|---|---:|---:|---|
+| `get`, `contains_key` | `O(1)` | `O(n)` | Hash to a bucket, then scan it |
+| Insert a new key | Amortized `O(1)` | `O(n)` | Growth or concentrated collisions |
+| Replace an existing key | `O(1 + b)` | `O(n)` | Compare within a bucket; length unchanged |
+| Remove | `O(1 + b)` | `O(n)` | Find and remove within a bucket |
+| Iterate | `O(m + n)` | `O(m + n)` | Current iterator checks buckets |
+| Set subset/disjoint checks | Expected about `O(n)` | `O(n·q)` | `q` is the cost of a lookup in the other set |
+
+These bounds assume hashing itself takes constant time. Hashing a long string also depends on its length. Under worst-case collisions, a hash table does not retain constant-time lookup.
+
+## Source-code tour
+
+- `src/hash/map.rs`: buckets, lookup, insertion, removal, and growth. Why count entries per new bucket before moving them?
+- `src/hash/map/iter.rs`: bucket iteration. Why is order unstable, and why must iteration inspect buckets?
+- `src/hash/map/traits.rs`: collection and formatting traits. How does `FromIterator` reuse `insert`?
+- `src/hash/set.rs`: set semantics composed from a map. Why does `insert` return a bool?
+- `src/hash/set/iter.rs`: iterator wrapper. How does it hide the map's unit value `()`?
+
+## Exercises
+
+1. Suppose there are 8 buckets and keys A, B, and C map to buckets 3, 3, and 6. Draw the buckets and trace the equality comparisons needed to find B.
+2. Insert the same key with values 10 and 12. Record both return values, map length, and final value.
+3. A table has 8 buckets and 6 entries. Insert a new key and describe how the bucket count, capacity threshold, and entry positions change.
+4. If every key maps to bucket 0, how many entries might lookup inspect in the worst case? Which assumption behind expected `O(1)` no longer holds?
+5. Write a borrowed-lookup example with `String` and `str`, and explain the benefit of `Borrow` and its hash-consistency requirement.
+
+## Summary
+
+A hash table first uses a hash value to select a bucket, then uses equality to confirm the key. Separate chaining keeps colliding entries in one bucket; a load threshold triggers growth and redistribution. Lookup and insertion are expected to be fast under a uniform distribution, but clustered collisions can require linear scans. `HashSet` reuses `HashMap<T, ()>`, separating the storage mechanism from set semantics.

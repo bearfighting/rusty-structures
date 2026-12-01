@@ -1,0 +1,5 @@
+# About this book {.unnumbered}
+
+This book explains data structures through the Rust implementations in this repository: what they are for, how their APIs work, which state invariants they maintain, how operations proceed, and what they cost. Code is both the subject of study and the source of technical facts.
+
+The English edition follows the same chapter sequence as the Chinese edition. See the [learning roadmap](roadmap.qmd) to choose a reading path. The terminology and translation style are maintained in the repository's translation glossary.

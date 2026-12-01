@@ -1,0 +1,255 @@
+# Multiway trees and tries
+
+A binary tree has at most two children per node. B-trees and B+ trees store multiple keys in each node to reduce height through higher branching. A Trie organizes paths by characters in strings and is suited to prefix queries. All are trees, but they have different node invariants and use cases.
+
+## B-trees: keys and values inside nodes
+
+This project's `BTreeMap<K, V>` is a 2–3–4 B-tree. Each node stores 1 to 3 sorted key-value pairs (with the usual empty-tree root exception) and can have 2 to 4 children. Keys partition the child ranges, and all leaves remain at the same depth.
+
+```text
+                 [ 20 | 40 ]
+               /      |       \
+          keys <20  20..40   keys >40
+```
+
+Lookup locates the key or the child range to follow among the node's sorted keys. Before inserting into a full node, the implementation splits it and promotes the middle key to the parent. During removal, if a child has too few keys, it borrows a key from a sibling or merges with one. A root split adds a level; after a root removal, the tree can shrink by one level if only one child remains.
+
+Each level checks at most a constant number of keys (at most 3 per node here). Height is `O(log n)`, so lookup, insertion, and removal are `O(log n)`. This small-order implementation demonstrates splitting, borrowing, and merging; it is not tuned for disk pages or a particular CPU cache. `height()` returns the number of levels; an empty tree has height 0.
+
+## B+ trees: index internally, records in leaves
+
+`BPlusTreeMap<K, V>` uses internal nodes for navigation: they store separator keys, while key-value records appear only in leaves. Leaves are linked in order, so iteration can scan from the first leaf without returning to the root. A leaf holds at most 3 entries and an internal node at most 4 children; splits, borrowing, and merging preserve minimum occupancy and equal leaf depth.
+
+```text
+            internal separators
+                 [ 20 | 40 ]
+                /     |      \
+leaves:   [5, 12] → [20, 31] → [40, 55, 61]
+```
+
+Lookup follows the internal index to a leaf and checks the key there. Insertion and removal modify leaf entries and propagate splits or occupancy repairs to parents when needed. Tree operations take `O(log n)`; a full ordered iteration takes `O(n)` and advances along the leaf chain. The implementation uses an arena of node IDs and reuses node slots, making splits and snapshots explicit.
+
+`BTreeSet` and `BPlusTreeSet` reuse the corresponding map's ordering and structure by mapping each element to `()`.
+
+![Sorted keys within B-tree nodes and the B+ tree leaf chain.](../../assets/multiway-trees.svg){#fig-multiway-trees width=100%}
+
+### Maintain an ordered configuration manifest with a B-tree map
+
+A deployment tool can store each service's current configuration version and emit a reproducible list sorted by service name. `BTreeMap` iteration is determined by keys, not insertion order:
+
+```rust
+use data_structures::BTreeMap;
+
+let mut versions = BTreeMap::new();
+versions.insert("worker", 12);
+versions.insert("api", 8);
+versions.insert("scheduler", 5);
+
+let manifest: Vec<_> = versions.iter().map(|(&service, &version)| (service, version)).collect();
+assert_eq!(manifest, [("api", 8), ("scheduler", 5), ("worker", 12)]);
+versions.insert("api", 9); // Update a service when a new configuration is deployed
+```
+
+If the same workload requires many ordered leaf scans, consider a B+ tree map. Both implementations in this project use small node orders for learning split and leaf-chain algorithms; neither is tuned for production.
+
+When only unique version numbers are needed, without associated values, `BTreeSet` is more direct:
+
+```rust
+use data_structures::{BPlusTreeSet, BTreeSet};
+
+let mut deployed = BTreeSet::new();
+for version in [104, 101, 104, 108, 101] {
+    deployed.insert(version);
+}
+assert_eq!(deployed.iter().copied().collect::<Vec<_>>(), [101, 104, 108]);
+deployed.remove(&104); // Rollback removes a version from the active set
+assert_eq!(deployed.iter().copied().collect::<Vec<_>>(), [101, 108]);
+
+let mut scanned = BPlusTreeSet::new();
+for version in [104, 101, 104, 108, 101] {
+    scanned.insert(version);
+}
+assert_eq!(scanned.iter().copied().collect::<Vec<_>>(), [101, 104, 108]);
+```
+
+`BPlusTreeSet` provides the same ordered-set semantics using a B+ tree. Its leaf layout may be useful for repeated scans, but the public API currently has no range iterator that starts at a specified lower bound.
+
+### Maintain an ordered schedule with a B+ tree
+
+A B+ tree suits records that are updated by key and scanned in order. For example, use minutes after midnight as keys to list the next scheduled events:
+
+```rust
+use data_structures::BPlusTreeMap;
+
+let mut schedule = BPlusTreeMap::new();
+schedule.insert(540, "morning meeting");
+schedule.insert(615, "code review");
+schedule.insert(720, "release window");
+schedule.insert(600, "design discussion");
+
+let next_events: Vec<_> = schedule
+    .iter()
+    .take(3)
+    .map(|(&minute, &event)| (minute, event))
+    .collect();
+assert_eq!(next_events, [(540, "morning meeting"), (600, "design discussion"), (615, "code review")]);
+```
+
+Locating the first leaf and reading `k` entries costs `O(log n + k)`. The API does not yet have a range iterator starting at a time bound, so finding events after 1 p.m. currently requires iterating from the beginning and filtering. The leaf chain provides the basis for ordered scans; locating a range start is a useful API extension.
+
+## Trie: share prefixes by Unicode character
+
+A regular `Trie` uses one edge per character. Each node has an `is_word` flag to indicate whether the path to that node is a complete word. Thus `car` and `cart` share the `c-a-r` path, while the `r` node marks `car` as a complete word.
+
+The repository processes Unicode scalar values (Rust `char`), not UTF-8 bytes. Child edges are stored in `BTreeMap<char, Node>`, so iteration is lexicographic. For a string of `k` Unicode scalar values, lookup, insertion, and removal take `O(k log d)`, where `d` is the maximum branching factor. Removal prunes nodes no longer used by another word. The root's `is_word` flag can represent the empty string.
+
+```rust
+use data_structures::Trie;
+
+let mut words = Trie::new();
+words.insert("猫");
+words.insert("猫咪");
+assert!(words.contains("猫"));
+assert!(words.starts_with("猫"));
+assert!(!words.contains("猫科"));
+```
+
+### Use a Trie to suggest prefix matches
+
+Command palettes, dictionaries, and search boxes often need candidates matching what a user has typed. `words_with_prefix` starts at the node for the prefix, visits only the matching subtree, and yields complete words in lexicographic order:
+
+```rust
+use data_structures::Trie;
+
+let mut commands = Trie::new();
+for command in ["commit", "compare", "compress", "checkout", "clone"] {
+    commands.insert(command);
+}
+
+let suggestions: Vec<_> = commands.words_with_prefix("com").collect();
+assert_eq!(suggestions, ["commit", "compare", "compress"]);
+assert!(commands.words_with_prefix("xyz").next().is_none());
+```
+
+`starts_with("com")` answers only whether any candidate exists; `words_with_prefix("com")` returns the candidates. Locating the prefix node depends on prefix length; traversal then visits only its matching subtree, rather than scanning the whole Trie. This candidate iterator currently exists on the regular `Trie`. The compressed and persistent variants provide full lexicographic iteration and prefix-existence queries, but not prefix-candidate iteration.
+
+## RadixTrie: combine single-child paths into edge labels
+
+`RadixTrie` stores runs of characters in one edge label, reducing intermediate nodes that have a single child and are not word endings. When insertion branches in the middle of a label, the implementation splits it into a shared prefix and two suffixes. After removal, it merges a non-word node with its only child.
+
+A prefix query can end in the middle of a compressed edge. For example, prefix `compres` matches an edge labeled `compression` even though it does not reach the edge's end. An exact word lookup must match a complete path to a node marked as a word. RadixTrie provides prefix-existence queries but no prefix-candidate iterator, so candidate export currently requires iterating through the dictionary and filtering. It also uses Unicode scalar values; edge compression reduces nodes but does not remove the cost of inspecting input characters.
+
+A compressed Trie can check shared prefixes in static URL or command paths:
+
+```rust
+use data_structures::RadixTrie;
+
+let mut routes = RadixTrie::new();
+routes.insert("/api/v1/users");
+routes.insert("/api/v1/orders");
+routes.insert("/api/v2/health");
+
+assert!(routes.starts_with("/api/v1"));
+assert!(routes.contains("/api/v1/users"));
+assert!(!routes.contains("/api/v1")); // Existing prefix is not necessarily a complete route
+```
+
+This example checks static path prefixes only. A real router also needs HTTP methods, parameter segments, wildcards, and match precedence.
+
+## PersistentTrie: updates create new versions
+
+`PersistentTrie` takes `&self` for `insert` and `remove` and returns `(new_version, changed)`. Nodes along the modified path are copied; unchanged subtrees are shared with `Arc`. Old versions retain their contents and can serve as snapshots or branches for exploration.
+
+```rust
+use data_structures::PersistentTrie;
+
+let empty = PersistentTrie::new();
+let (cats, _) = empty.insert("猫");
+let (more, _) = cats.insert("猫咪");
+assert!(cats.contains("猫"));
+assert!(!cats.contains("猫咪"));
+assert!(more.contains("猫咪"));
+```
+
+### Manage candidate command versions with a persistent Trie
+
+An editor plugin or CLI can create a candidate command index for an experiment without affecting sessions that still use the old version:
+
+```rust
+use data_structures::PersistentTrie;
+
+let stable: PersistentTrie = ["build", "check", "test"]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+let (preview, inserted) = stable.insert("bench");
+
+assert!(inserted);
+assert!(!stable.contains("bench"));
+assert!(preview.contains("bench"));
+```
+
+Only nodes along the updated path are copied; other subtrees are shared through `Arc`. This provides in-memory snapshots, not automatic persistence to disk.
+
+An update for a string of length `k` must visit its path and copy path nodes and their child maps. The child map is a `BTreeMap<char, Arc<Node>>`, so edge lookup and update also depend on branching factor. If nothing changes (duplicate insertion or removal of a missing word), the original root is reused. `Arc` reference counting and path copying add costs in exchange for sharing across versions.
+
+![A regular Trie branches by character, a RadixTrie combines single-child paths, and persistent versions share unchanged branches.](../../assets/trie-variants.svg){#fig-trie-variants width=100%}
+
+## Ordered map interfaces
+
+The repository also provides `BinarySearchTreeMap`, `RecursiveBinarySearchTreeMap`, `AvlTreeMap`, and `RedBlackTreeMap`, which expose `insert`, `get`, `get_mut`, `remove`, `len`, and ascending `iter` through the shared `TreeMap<K, V>` trait. They reuse the binary search tree mechanisms from the previous chapter. An ordinary BST has height that depends on insertion order; AVL and red-black maps provide logarithmic operation bounds.
+
+`BTreeMap` and `BPlusTreeMap` are also ordered, demonstrating multi-key nodes and leaf-level scans respectively. `PersistentAvlTreeMap` returns updated versions and is covered in the advanced structures chapter.
+
+A persistent AVL map suits readers that keep querying an old snapshot while a writer prepares a new configuration:
+
+```rust
+use data_structures::PersistentAvlTreeMap;
+
+let empty = PersistentAvlTreeMap::new();
+let (stable, _) = empty.insert("timeout_ms", 800);
+let (stable, _) = stable.insert("retries", 2);
+let (preview, old_timeout) = stable.insert("timeout_ms", 1200);
+
+assert_eq!(old_timeout, Some(800));
+assert_eq!(stable.get("timeout_ms"), Some(&800));
+assert_eq!(preview.get("timeout_ms"), Some(&1200));
+```
+
+Path copying requires keys and values to implement `Clone`. This structure provides version snapshots; it does not persist data to disk or coordinate version publication.
+
+## Compare structures and complexity
+
+| Structure | Where keys/paths live | Lookup/update | Ordered iteration | Key feature |
+|---|---|---:|---:|---|
+| BTreeMap | Key-value entries in internal nodes and leaves | `O(log n)` | `O(n)` | Node splits, borrowing, and merges |
+| BPlusTreeMap | Records in leaves; separators internally | `O(log n)` | `O(n)` | Leaf chain supports ordered scans |
+| Trie | One edge per character | `O(k log d)` | Lexicographic | Prefix lookup |
+| RadixTrie | Multi-character edge labels | About `O(k log d)` | Lexicographic | Fewer single-child nodes |
+| PersistentTrie | Shared `Arc` nodes; path copying | Grows with string length and edge lookup | Lexicographic | Retains old versions |
+
+Here `n` is the number of entries, `k` the number of string characters, and `d` the maximum node branching factor. These bounds omit allocator costs and key-comparison costs; comparing long string keys can also depend on their common-prefix length.
+
+## Source-code tour
+
+- `src/tree/b_tree.rs`: B-tree nodes, split insertion, and borrow/merge removal. Why does the middle key move to the parent during a split?
+- `src/tree/b_tree/iter.rs`: ordered B-tree traversal. How does iteration interleave keys and children?
+- `src/tree/b_plus_tree.rs`: arena nodes, separators, leaf chain, and rebalancing. How is `next` updated after a leaf split?
+- `src/tree/trie.rs`: character edges, word markers, pruning, and prefix-candidate iteration. Why does the prefix cursor start at the matching node?
+- `src/tree/radix_trie.rs`: compressed-edge splitting and merging. How is an edge split when branching occurs inside its label?
+- `src/tree/persistent_trie.rs`: Arc sharing and path copying. Why can nodes outside the update path be shared?
+- `src/tree/map.rs` and `src/tree/map/backend.rs`: binary-tree map adapters and the shared trait. How does the abstract map interface delegate to its backend?
+
+## Exercises
+
+1. Insert `10, 20, 30, 40` into a B-tree. When the root is full, draw the split and promoted middle key.
+2. Remove a key that causes a B-tree child to underflow. Trace borrowing from a sibling or merging with one.
+3. Insert increasing keys into a B+ tree until a leaf splits. Draw separators, leaf links, and root changes; then write the leaf-chain iteration order.
+4. Insert `car` and `cart` into a Trie and mark complete words. Why can the `c-a-r` path not be pruned after removing `car`?
+5. Insert `compression` and `compressor` into a RadixTrie. Mark the shared edge label and branch point, then decide whether removal permits a merge.
+6. Insert `cat` into a persistent Trie, then insert `car` from the new version. Which paths are copied and which branches are shared?
+7. Use a Trie to find command candidates for prefix `co`. Compare when to use `starts_with` and `words_with_prefix`.
+
+## Summary
+
+B-trees store multiple keys per node and use splits, borrowing, and merges to stay balanced. B+ trees keep records in leaves and link the leaf level for ordered scans. Tries index prefixes by character; RadixTrie combines single-child paths, and PersistentTrie copies modified paths while sharing the rest. Their tree-like appearance hides different invariants, so choose based on query patterns and update semantics.

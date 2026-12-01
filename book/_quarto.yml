@@ -1,6 +1,6 @@
 project:
   type: book
-  output-dir: _book
+  output-dir: _site/zh
 
 lang: zh-Hans
 book:
@@ -37,6 +37,7 @@ format:
     toc-depth: 3
     code-copy: true
     number-sections: true
+    include-in-header: language-switch.html
   pdf:
     pdf-engine: lualatex
     papersize: a4

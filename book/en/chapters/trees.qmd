@@ -1,0 +1,216 @@
+# Binary search trees and balanced trees
+
+Trees organize elements through parent-child relationships. A binary search tree (BST) places ordering information in its left and right subtrees. A balanced tree also limits its height so that insertion order cannot turn the search tree into a long chain. This chapter starts with an ordinary BST, then compares how AVL trees and left-leaning red-black trees control height.
+
+The repository provides iterative and recursive binary search trees, an AVL set, a left-leaning red-black tree, and ordered maps built on these sets. This chapter focuses on search, insertion, removal, and invariants in the set-like trees.
+
+::: {.callout-tip}
+## After this chapter, you should be able to
+
+- Derive search direction and in-order traversal from the BST ordering rule.
+- Explain the different cases for deleting a leaf, a node with one child, and a node with two children.
+- Perform AVL single and double rotations and explain why sorted order is preserved.
+- State the color invariants of a left-leaning red-black tree and its height guarantee.
+- Distinguish `O(h)` for an ordinary BST from `O(log n)` for a balanced tree.
+:::
+
+## Binary search trees: ordering guides the search
+
+For each node `x`, values in its left subtree are smaller than `x`, and values in its right subtree are larger. Equal values are not inserted twice. To search, compare the target with the current node: go left if it is smaller, right if it is larger, and stop on equality.
+
+```rust
+use data_structures::BinarySearchTree;
+
+let mut tree = BinarySearchTree::new();
+for value in [8, 3, 10, 1, 6, 14, 4, 7, 13] {
+    tree.insert(value);
+}
+
+assert!(tree.contains(&6));
+assert!(!tree.insert(6)); // Duplicates are rejected
+assert_eq!(tree.iter().copied().collect::<Vec<_>>(), [1, 3, 4, 6, 7, 8, 10, 13, 14]);
+assert_eq!(tree.remove(&8), Some(8));
+```
+
+A set-like BST API can index a collection of unique identifiers and export them in order. This example uses a controlled-size import batch; if input may grow in sorted order, choose a balanced tree instead:
+
+```rust
+use data_structures::{BinarySearchTree, RecursiveBinarySearchTree};
+
+let mut imported_job_ids = BinarySearchTree::new();
+let mut recursive_import = RecursiveBinarySearchTree::new();
+for id in [7304, 7288, 7304, 7311] {
+    imported_job_ids.insert(id); // Duplicate IDs are rejected
+    recursive_import.insert(id);
+}
+let canonical_ids: Vec<_> = imported_job_ids.iter().copied().collect();
+assert_eq!(canonical_ids, [7288, 7304, 7311]);
+assert_eq!(canonical_ids, recursive_import.iter().copied().collect::<Vec<_>>());
+```
+
+`RecursiveBinarySearchTree` provides the same set semantics and shows how recursive calls return a new subtree root. With a deeply degenerate tree, however, recursive call depth also grows with tree height.
+
+In-order traversal visits left subtree, node, then right subtree, producing ascending values. Shape depends on insertion order: inserting an increasing sequence sends every new node to the right and makes the BST a chain.
+
+![A binary search tree maintains the ordering rule: smaller values on the left, larger values on the right.](../../assets/binary-search-tree.svg){#fig-bst-order width=90%}
+
+### Three cases for removing a node
+
+Removing a leaf clears its parent link. Removing a node with one child replaces it with that child. For a node with two children, find the smallest node in the right subtree (the in-order successor), copy its value into the target, then remove the original successor from the right subtree. Since the successor has no left child, that final removal has at most one child.
+
+The iterative BST in this repository follows mutable links to find the node and removes the successor iteratively. A recursive version is also provided for comparison. Search, insertion, and removal take `O(h)`, where `h` is tree height. In the worst case `h = n`, so the worst-case time is `O(n)`.
+
+## AVL trees: control shape with height differences
+
+An AVL tree stores each subtree's height and requires the left and right subtree heights to differ by at most 1. As recursive calls return after insertion or removal, the implementation updates heights. If a node becomes unbalanced, it rotates a local subtree. Rotations change links but preserve the in-order sequence.
+
+A left-right (LR) imbalance is handled with two steps: rotate the left child left, then rotate the unbalanced node right. The double rotation straightens a bent path while preserving each value's ordering range.
+
+```text
+Unbalanced:          Rotate left child:       Rotate root right:
+       30                    30                       20
+      /                     /                        /  \
+    10                    20                       10    30
+      \                  /
+       20               10
+```
+
+The implementation also handles right-left (RL) imbalance by rotating the right child right and then the root left. LL and RR cases use one rotation in the opposite direction.
+
+AVL height is `O(log n)`, so lookup, insertion, and removal take `O(log n)`. Height tracking and rotations add implementation work in exchange for a stricter balance condition. The public API also provides `height()`: an empty tree has height 0, and a leaf has height 1.
+
+An AVL set can keep a changing set of active partition IDs, deduplicate them, and support ordered inspection. Unlike an unbalanced BST, its height does not depend on insertion order:
+
+```rust
+use data_structures::AvlTree;
+
+let mut active_partitions = AvlTree::new();
+for partition in [18, 4, 27, 12, 18] {
+    active_partitions.insert(partition);
+}
+assert!(active_partitions.contains(&12));
+assert_eq!(active_partitions.iter().copied().collect::<Vec<_>>(), [4, 12, 18, 27]);
+active_partitions.remove(&18); // Partition is retired
+```
+
+## Left-leaning red-black trees: encode 2–3 trees with colors
+
+The repository implements a **left-leaning red-black tree**. Red links represent merged keys in a 2–3 tree, and are required to lean left. The implementation maintains:
+
+1. The root is black.
+2. There are no right-leaning red links.
+3. Red links never appear consecutively.
+4. Every path from the root to an empty child has the same number of black links (equal black height).
+
+Insertion links a new node in red, then repairs local state while recursion unwinds: rotate left if the right link is red and the left is not; rotate right if there are consecutive red links on the left; flip colors if both children are red. Before deletion, red links are moved down so the target position has enough structure to adjust; the implementation repairs the tree on the way back up.
+
+Red-black trees allow more flexible shapes than AVL trees but still maintain `O(log n)` height, so lookup, insertion, and removal take `O(log n)`. Do not apply arbitrary red-black conventions to this implementation without checking its left-leaning rule and its color moves before deletion.
+
+A `RedBlackTree` can store IDs for events awaiting review. It deduplicates and iterates in order while keeping logarithmic height for any insertion order:
+
+```rust
+use data_structures::RedBlackTree;
+
+let mut pending = RedBlackTree::new();
+for id in [4102, 3988, 4271, 4102] {
+    pending.insert(id);
+}
+assert_eq!(pending.iter().copied().collect::<Vec<_>>(), [3988, 4102, 4271]);
+pending.remove(&4102); // Review is complete
+```
+
+![AVL rotations and red links in a left-leaning red-black tree.](../../assets/balanced-tree-rules.svg){#fig-balanced-tree-rules width=100%}
+
+## Compare the three trees
+
+| Structure | Shape constraint | Lookup | Insert/remove | Main cost |
+|---|---|---:|---:|---|
+| BST | Only left-smaller/right-larger | `O(h)`, worst-case `O(n)` | `O(h)`, worst-case `O(n)` | Can degenerate based on input order |
+| AVL | Subtree heights differ by at most 1 | `O(log n)` | `O(log n)` | Store heights and rotate as needed |
+| Left-leaning red-black | Left-leaning red links, no consecutive red links, equal black height | `O(log n)` | `O(log n)` | Color maintenance and rebalancing |
+
+All three order values by `Ord`, reject duplicates, and iterate in ascending order. Users generally choose a balanced tree for stable asymptotic bounds; this project does not claim one implementation is faster for every workload.
+
+## Use a tree as an ordered index
+
+A tree's practical value is often maintaining a sorted, updateable index rather than simply storing data in nodes. For example, an inventory system can look up a record by SKU and produce a restocking list in SKU order:
+
+```rust
+use data_structures::AvlTreeMap;
+
+let mut stock = AvlTreeMap::new();
+stock.insert(104, 7); // SKU -> current stock
+stock.insert(205, 2);
+stock.insert(318, 0);
+stock.insert(421, 4);
+
+assert_eq!(stock.get(&205), Some(&2));
+stock.insert(205, 5); // Update the same key; still one record
+
+let restock: Vec<_> = stock
+    .iter()
+    .filter_map(|(&sku, &quantity)| (quantity < 5).then_some((sku, quantity)))
+    .collect();
+assert_eq!(restock, [(318, 0), (421, 4)]);
+```
+
+The AVL map provides `O(log n)` lookup and updates, and `iter()` yields keys in ascending order. The current `TreeMap` and B/B+ tree map interfaces do not provide a dedicated iterator over a key range. The `filter_map` above scans all `n` records and costs `O(n)`. Workloads that often query key ranges would benefit from an API that starts at a lower bound and stops after the range; this book does not describe a full-table filter as a logarithmic range query.
+
+The same abstract interface can use different balancing strategies. Replace `AvlTreeMap` with `RedBlackTreeMap` and the same `insert`, `get`, and `iter` operations remain available. This lets you compare different invariants with the same data and queries; performance claims require benchmarks for the target workload.
+
+For example, an operations team could index incidents by ID for direct lookup and ordered review. A red-black map is another bounded-height choice for an ordered index with continuing updates:
+
+```rust
+use data_structures::RedBlackTreeMap;
+
+let mut incidents = RedBlackTreeMap::new();
+incidents.insert(4102, "Database connection pool exhausted");
+incidents.insert(3988, "Payment latency increased");
+incidents.insert(4271, "Low disk space alert");
+
+assert_eq!(incidents.get(&4102), Some(&"Database connection pool exhausted"));
+incidents.insert(4102, "Pool recovered; continue monitoring");
+let audit_order: Vec<_> = incidents.iter().map(|(&id, &message)| (id, message)).collect();
+assert_eq!(audit_order[0].0, 3988);
+```
+
+The same index could use `BinarySearchTreeMap`, `RecursiveBinarySearchTreeMap`, or `AvlTreeMap`. The first two are useful for comparing iterative and recursive algorithms. If insertion order is uncontrolled, an ordinary BST can degenerate into a chain and should not be treated as an automatically balanced index.
+
+| Implementation | Useful when |
+|---|---|
+| `BinarySearchTree` / `RecursiveBinarySearchTree` | Comparing control flow; small inputs where insertion-order-dependent height is acceptable |
+| `AvlTree` / `AvlTreeMap` | A dynamic ordered set or map needs a strict height bound; for example, the SKU inventory index |
+| `RedBlackTree` / `RedBlackTreeMap` | Ordered updates need logarithmic height; for example, the incident index |
+| `BinarySearchTreeMap` / `RecursiveBinarySearchTreeMap` | Reusing the same map task to observe the cost of having no balance guarantee |
+
+These examples show how API semantics fit a task; they do not claim that this small educational implementation is tuned for production scale.
+
+## Ownership and iteration
+
+Nodes own their left and right subtrees through `Option<Box<Node<T>>>`. Recursive algorithms can take ownership of a subtree, modify it, then return it, making structural changes explicit. The iterative BST instead follows mutable links for searches. Iterators keep a stack of path state and yield borrowed values in ascending order.
+
+The ordinary BST also tears down nodes iteratively to avoid recursively dropping a deeply degenerate ownership chain. Balanced-tree height is bounded, so recursive depth grows with `log n`. When comparing implementations, observe how an operation is expressed as moving a `Box` subtree or following a link.
+
+## Source-code tour
+
+- `src/tree/binary_search_tree.rs`: iterative BST, insertion/removal, and successor extraction. How does removing a two-child node preserve order?
+- `src/tree/binary_search_tree/recursive.rs`: recursive BST. How does a recursive call return the new subtree root?
+- `src/tree/binary_search_tree/iter.rs`: ascending borrowed and consuming iteration. How does the iterator remember unvisited ancestors?
+- `src/tree/avl_tree.rs`: height updates, rebalancing, and rotations. Why does LR imbalance need two rotations?
+- `src/tree/red_black_tree.rs`: left-leaning red-black insertion, removal, and color repair. Why move red links downward before removal?
+
+Map variants `BinarySearchTreeMap`, `AvlTreeMap`, and `RedBlackTreeMap` are in `src/tree/map.rs`. They reuse the corresponding ordering and balancing mechanisms to store key-value pairs instead of standalone values.
+
+## Exercises
+
+1. Insert `[8, 3, 10, 1, 6, 14, 4, 7, 13]`, draw the BST, and mark the comparison path for lookup of 7.
+2. Remove 3, 10, and 8. Classify each as a leaf, one-child, or two-child case and draw the result.
+3. Insert `3, 1, 2` to trigger an AVL left-right rotation. Track each node's children and height before and after.
+4. Check each of the four left-leaning red-black invariants. Which rule would a right-leaning red link violate?
+5. For increasing input `1..=n`, compare how ordinary BST height grows with AVL and red-black height, then derive lookup costs.
+6. Replace `AvlTreeMap` with `RedBlackTreeMap` in the restocking example. Verify that behavior matches and explain why this does not show which implementation is faster.
+7. Modify the restocking list to put zero-stock items first. Choose a sort key and explain why hash-map iteration order cannot be relied on.
+
+## Summary
+
+A BST navigates by ordering, but its height depends on input. AVL and left-leaning red-black trees use different invariants and local rotations to keep height logarithmic. Removing a node with two children uses its in-order successor to preserve order; balanced trees must also restore their height or color conditions after structural changes. Understanding these invariants matters more than memorizing rotation names.

@@ -1,0 +1,295 @@
+# Iterators: connect data structures to algorithms
+
+Iterators separate where the next element comes from from what is done with it. A `Vector` advances through contiguous slots, a linked list follows node links, a tree traverses in its defined order, and a graph enumerates a node's neighbors. Once they implement the standard iterator interface, the same algorithms—`map`, `filter`, `fold`, and `collect`—can work with each.
+
+This chapter combines iterator adapters with the project's data structures. The companion `iterator-lab` is a runnable package; the full program can be run from the repository root:
+
+```sh
+cargo run -p iterator-lab
+```
+
+Its source is in `iterator-lab/src/`. Files demonstrate linear containers, maps and ordered structures, heaps, graphs, and range queries. It is both an executable version of examples in this chapter and a place to experiment with iterator combinations.
+
+## Distinguish borrowing, mutable borrowing, and ownership transfer
+
+Rust collections commonly support three iteration modes:
+
+| Form | Item type | Can the collection be used afterward? | Suitable for |
+|---|---|---|---|
+| `collection.iter()` or `&collection` | `&T` | Yes | Query, filter, borrow |
+| `collection.iter_mut()` or `&mut collection` | `&mut T` | Yes | Modify elements in place |
+| `collection.into_iter()` or `collection` | `T` | No; ownership has moved | Convert containers, consume or move elements |
+
+```rust
+use data_structures::Vector;
+
+let mut values: Vector<_> = [2, 4, 6].into_iter().collect();
+
+let doubled: Vec<_> = values.iter().map(|value| value * 2).collect();
+assert_eq!(doubled, [4, 8, 12]);
+assert_eq!(values[0], 2); // iter only borrows elements
+
+for value in values.iter_mut() {
+    *value += 1;
+}
+assert_eq!(&*values, &[3, 5, 7]);
+
+let owned: Vec<_> = values.into_iter().collect();
+assert_eq!(owned, [3, 5, 7]);
+```
+
+Borrowed iterators yield references, so common adapters include `.iter().copied()` for copying `Copy` values or `.iter().cloned()` for cloning values. Do not clone a whole collection just to call `collect`; first check whether later steps really need ownership.
+
+## Iterators are lazy pipelines
+
+`map`, `filter`, `take`, `skip`, `enumerate`, `zip`, and `flat_map` compose new iterators but usually do not traverse data immediately. Consumers such as `collect`, a `for` loop, `count`, `sum`, `fold`, `find`, `any`, or `all` advance the pipeline.
+
+| Goal | Common methods | Example intent |
+|---|---|---|
+| Transform | `map` | Convert scores to percentages |
+| Keep matching items | `filter` | Keep even numbers or valid records |
+| Filter and transform | `filter_map` | Discard parse failures and retain successful values |
+| Expand one-to-many results | `flat_map` | Flatten each node's neighbor list |
+| Skip or limit | `skip`, `take`, `take_while` | Paginate or process a prefix |
+| Keep positions or pair sequences | `enumerate`, `zip` | Add indices or compare sequences |
+| Accumulate state | `fold`, `try_fold` | Compute a sum or histogram, or stop on error |
+| Decide early | `find`, `position`, `any`, `all` | Find a match or validate a condition |
+
+```rust
+use data_structures::Vector;
+
+let scores: Vector<u8> = [41, 88, 73, 96, 58, 91].into_iter().collect();
+let passing: Vec<_> = scores
+    .iter()
+    .copied()
+    .filter(|score| *score >= 60)
+    .map(|score| (score, score + 5))
+    .collect();
+assert_eq!(passing, [(88, 93), (73, 78), (96, 101), (91, 96)]);
+
+let average = scores.iter().map(|&score| u32::from(score)).sum::<u32>()
+    / scores.len() as u32;
+assert_eq!(average, 74);
+```
+
+Pipelines execute on demand. For example, `any` stops as soon as it finds a match, while `collect` continues until the iterator is exhausted. With large or infinite iterators, prefer bounded consumers such as `find` or `take` to avoid collecting everything unintentionally.
+
+## Traversal order comes from the data structure
+
+The same `collect::<Vec<_>>()` can mean different things for different structures. There is no universal “insertion order.”
+
+| Structure | Traversal order | Suitable use |
+|---|---|---|
+| `Vector` | Increasing index | Sequential scan, preprocessing, pair by position |
+| `Stack` | Top to bottom | Inspect pending LIFO work |
+| `Queue` | Front to back | Process tasks in arrival order |
+| `FixedCapacityQueue` | Front to back | Visit active buffered elements |
+| `Deque` | Front to back; iterator is double-ended | Read both ends or reverse with `rev()` |
+| `SinglyLinkedList`, `DoublyLinkedList` | Head to tail; some doubly linked iterators are double-ended | Endpoint sequences and ownership examples |
+| `HashMap`, `HashSet` | Arbitrary order | Lookup and aggregation; sort before display |
+| BST, recursive BST, AVL, red-black trees and their maps | Ascending values or keys | Ordered scans and merging sorted sequences |
+| `BTreeMap/Set`, `BPlusTreeMap/Set`, `SkipListMap/Set` | Ascending values or keys | Ordered traversal and output |
+| `PersistentAvlTreeMap` | Ascending keys | Ordered queries over a versioned map |
+| `Trie`, `RadixTrie`, `PersistentTrie` | Lexicographic | Autocomplete candidates and word export |
+| `BinaryHeap`, `DaryHeap`, `PriorityQueue` | Internal heap layout, not priority order | Inspect structure; repeatedly `pop` for priority order |
+| `BitSet` | Set indices in ascending order | Scan members of a bounded integer domain |
+| `LruCache` | Most recent to least recent | Inspect eviction order and cache contents |
+| Graph adjacency list/matrix | Neighbors of one node; order depends on representation | Local expansion with `neighbors`, global traversal with BFS/DFS |
+
+Do not use hash-collection iteration order as a test expectation or stable output. For deterministic output, collect into a `Vec` and sort with `sort` or `sort_by_key`. Ordered trees and skip lists already iterate by key and do not need sorting.
+
+## Linear containers: order, reversal, and consuming from both ends
+
+### Stack and queue iteration
+
+```rust
+use data_structures::{Queue, Stack};
+
+let stack: Stack<_> = ["open file", "read data", "close file"].into_iter().collect();
+assert_eq!(stack.iter().copied().collect::<Vec<_>>(),
+           ["close file", "read data", "open file"]);
+
+let queue: Queue<_> = ["request A", "request B", "request C"].into_iter().collect();
+assert_eq!(queue.iter().copied().collect::<Vec<_>>(),
+           ["request A", "request B", "request C"]);
+```
+
+Both containers may use vectors internally, but their abstract orders differ: stack iteration starts at the top, queue iteration at the front. Algorithms should rely on the interface's order rather than guessing the memory layout.
+
+### Double-ended iterators and `rev`
+
+```rust
+use data_structures::Deque;
+
+let mut history = Deque::new();
+history.push_back("page 1");
+history.push_back("page 2");
+history.push_back("page 3");
+
+let forward: Vec<_> = history.iter().copied().collect();
+let backward: Vec<_> = history.iter().rev().copied().collect();
+assert_eq!(forward, ["page 1", "page 2", "page 3"]);
+assert_eq!(backward, ["page 3", "page 2", "page 1"]);
+
+let mut ends = history.iter();
+assert_eq!(ends.next(), Some(&"page 1"));
+assert_eq!(ends.next_back(), Some(&"page 3"));
+```
+
+Implementing `DoubleEndedIterator` enables `.rev()` and alternating calls to `next` and `next_back`. A double-ended iterator must not yield the middle element twice when its cursors meet. The standard interface's `len()` is also useful for exact-size iterators.
+
+### `enumerate`, `zip`, and parallel sequences
+
+```rust
+let names = ["Ada", "Grace", "Linus"];
+let points = [98, 95, 87];
+let report: Vec<_> = names
+    .iter()
+    .zip(points)
+    .enumerate()
+    .map(|(index, (&name, point))| (index + 1, name, point))
+    .collect();
+assert_eq!(report, [(1, "Ada", 98), (2, "Grace", 95), (3, "Linus", 87)]);
+```
+
+`zip` ends when either input is exhausted, so unequal inputs are truncated to the shorter length. If lengths must match, check them explicitly or handle missing values; do not let truncation silently change the result.
+
+## Maps, sets, and histograms
+
+Iterators often transform data into a map or set, or turn map entries into a report. This hash-map example uses a loop to accumulate counts, then iterator adapters to filter and sort the output:
+
+```rust
+use data_structures::HashMap;
+
+let events = ["open", "save", "open", "close", "save", "open"];
+let mut counts = HashMap::new();
+for event in events {
+    let old = counts.get(event).copied().unwrap_or(0usize);
+    counts.insert(event, old + 1);
+}
+
+let mut frequent: Vec<_> = counts
+    .iter()
+    .filter_map(|(&event, &count)| (count >= 2).then_some((event, count)))
+    .collect();
+frequent.sort_unstable();
+assert_eq!(frequent, [("open", 3), ("save", 2)]);
+```
+
+Two choices matter here: counting changes accumulated state, so a loop is direct; hash-map iteration is unordered, so sort before output. Not every operation needs to become a method chain. Express state changes clearly.
+
+## Ordered structures: merge, ranges, and prefixes
+
+Two ascending iterators can be merged with `peekable` without collecting everything and sorting afterward:
+
+```rust
+use data_structures::AvlTree;
+
+let left: AvlTree<_> = [1, 4, 7, 10].into_iter().collect();
+let right: AvlTree<_> = [2, 4, 6, 10].into_iter().collect();
+let mut a = left.iter().peekable();
+let mut b = right.iter().peekable();
+let mut merged = Vec::new();
+
+while let (Some(&x), Some(&y)) = (a.peek(), b.peek()) {
+    if x <= y {
+        merged.push(*a.next().unwrap());
+    } else {
+        merged.push(*b.next().unwrap());
+    }
+}
+merged.extend(a.copied());
+merged.extend(b.copied());
+assert_eq!(merged, [1, 2, 4, 4, 6, 7, 10, 10]);
+```
+
+For input lengths `m` and `n`, merging advances each input once and takes `O(m+n)`. The same pattern works for ordered indexes, event streams, or key sequences exported from trees.
+
+Trie iterators yield complete words in lexicographic order. For prefix queries, `starts_with` checks whether a prefix exists. The current API's `iter()` visits every word; it does not directly iterate only the prefix subtree, so do not describe a full scan as an efficient prefix scan.
+
+## Heaps: internal iteration is not priority order
+
+`BinaryHeap::iter()` visits all elements in internal array layout; it does not guarantee descending order. Use `pop()` when an algorithm needs priority order; it mutates the heap and transfers ownership:
+
+```rust
+use data_structures::BinaryHeap;
+
+let mut jobs: BinaryHeap<_> = [4, 9, 2, 7].into_iter().collect();
+let priority_order: Vec<_> = std::iter::from_fn(|| jobs.pop()).collect();
+assert_eq!(priority_order, [9, 7, 4, 2]);
+```
+
+`from_fn` wraps “take one maximum until the result is `None`” in an iterator that can be consumed with `collect`. To inspect the maximum and keep the heap, use `peek()`. To sort while retaining the original heap, collect `iter().copied()` and sort, at the cost of extra allocation and sorting.
+
+## Graphs: neighbor iterators and traversal algorithms
+
+A graph's `neighbors(node)` returns an iterator over adjacent nodes, useful for local inspection. BFS and DFS are higher-level graph algorithms that combine a worklist with visited state:
+
+```rust
+use data_structures::Graph;
+use data_structures::graph::breadth_first_search;
+
+let mut graph = Graph::undirected();
+let nodes: Vec<_> = (0..5).map(|_| graph.add_node()).collect();
+for (a, b) in [(0, 1), (0, 2), (1, 3), (2, 4)] {
+    graph.add_edge(nodes[a], nodes[b]);
+}
+
+let immediate: Vec<_> = graph.neighbors(nodes[0]).unwrap().collect();
+let bfs_order = breadth_first_search(&graph, nodes[0]).unwrap();
+let numbered: Vec<_> = bfs_order.iter().enumerate().collect();
+assert_eq!(immediate, [nodes[1], nodes[2]]);
+assert_eq!(numbered.len(), 5);
+```
+
+Neighbor order usually comes from edge storage order; it is not necessarily node-ID order or the global BFS order. For stable output, explicitly sort neighbors by a chosen key. If only reachability matters, compare sets or boolean results rather than relying on one valid traversal order.
+
+## Range structures do not necessarily iterate over elements
+
+A segment tree efficiently combines range results and exposes `query` or `range_sum`; it does not expose its internal nodes as an element iterator. Use the original slice to filter individual values and the tree to aggregate a range:
+
+```rust
+use data_structures::SegmentTree;
+
+let source = [3_i64, 1, 4, 1, 5, 9];
+let tree = SegmentTree::from_values(&source).unwrap();
+let odd_values: Vec<_> = source.iter().copied().filter(|x| x % 2 == 1).collect();
+let range_total = tree.range_sum(1, 5).unwrap().unwrap();
+assert_eq!(odd_values, [3, 1, 1, 5, 9]);
+assert_eq!(range_total, 11);
+```
+
+Some structures offer queries or membership checks but no element iterator. A Bloom filter can say “possibly present” or “definitely absent,” but cannot enumerate inserted values. A disjoint-set structure answers connectivity and representative queries, but does not iterate groups. This reflects each abstraction's purpose; not every data structure needs to implement iteration.
+
+## Iterator boundaries and common mistakes
+
+1. **Check the item type.** `.iter()` yields references. Decide whether `copied()`, `cloned()`, or dereferencing is needed for comparisons, arithmetic, or collection.
+2. **Do not assume traversal order.** Hash maps/sets are arbitrary, heaps use internal layout, and graph neighbors follow storage order. Ordered trees, tries, and BitSet have explicit ascending or lexicographic order.
+3. **Remember laziness and short-circuiting.** Without a consumer, `map` and `filter` do nothing; `find` and `any` can stop early.
+4. **Watch `zip` truncation.** The shorter input determines when iteration ends.
+5. **Avoid unnecessary `collect`.** Pass an iterator along when possible. Collect into a concrete container when you need reuse, sorting, indexing, or to end a borrow.
+6. **Complexity still comes from the underlying structure.** Tree iteration is typically amortized constant work per element, and each linked-list step is constant time. Adapters do not turn a linear search into constant time.
+
+## Source-code tour
+
+- `iterator-lab/src/linear.rs`: linear-container order, adapters, mutable borrowing, and short-circuit consumers.
+- `iterator-lab/src/collections.rs`: unordered hash output, ordered maps, Trie, and BitSet.
+- `iterator-lab/src/heaps.rs`: heap-layout iteration versus consuming by priority.
+- `iterator-lab/src/graphs.rs`: local neighbor iteration and BFS results.
+- `iterator-lab/src/ranges.rs`: element traversal versus range aggregation.
+- `src/linear/*/iter.rs`, `src/list/*/iter.rs`, and `src/hash/*/iter.rs`: how borrowed, mutable, and owning iterators advance.
+
+## Exercises
+
+1. Use `Vector` and `iter_mut` to replace negative values with 0, then use `filter` to count positive values. Why does the first step need mutable borrowing?
+2. Collect the same array into a `Stack` and a `Queue`. Compare their iteration and consuming order.
+3. Iterate over a `HashMap`, keep entries whose values exceed a threshold, then sort by key.
+4. Use `fold` to compute the maximum prefix sum of an integer sequence. What state does `fold` accumulate that `sum` does not?
+5. Alternate `next` and `next_back` on a double-ended iterator and record `len()` at each step. Show that the midpoint is not repeated.
+6. Inspect a `BinaryHeap` with `iter()`, then use repeated `pop` for priority order. Which claims can be asserted consistently?
+7. Get a node's neighbors and filter them, then run BFS for a graph traversal. What different questions do these answer?
+8. Find two structures without public element iterators. Why is enumerating all elements not their primary abstraction?
+
+## Summary
+
+Iterators let different storage structures share algorithm-composition patterns without erasing differences in ownership, traversal order, or complexity. Choose shared borrowing, mutable borrowing, or ownership transfer; confirm item type and order; then compose adapters and select a clear consumer. For priority queues, graph traversal, and range queries, also use the algorithms provided by the structure: ordinary iteration does not automatically express domain semantics.

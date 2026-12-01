@@ -107,7 +107,7 @@ let mut top: Vec<_> = std::iter::from_fn(|| slowest.pop())
     .map(|Reverse(latency)| latency)
     .collect();
 top.reverse();
-assert_eq!(top, [95, 180, 240]);
+assert_eq!(top, [240, 180, 95]);
 ```
 
 处理 `n` 个样本、只保留 `K` 个值，时间为 `O(n log K)`，额外空间为 `O(K)`。这里用堆反复 `pop` 取得保留集合的有序结果；若直接调用 `iter()`，得到的只是堆布局。

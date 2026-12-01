@@ -1,0 +1,189 @@
+# Dynamic arrays: `Vector<T>`
+
+A dynamic array stores a sequence in contiguous memory and grows as needed. It provides simple indexed access and fast appends at the end in the amortized sense. When capacity runs out, it must allocate a larger buffer and move the existing elements.
+
+This chapter follows the repository's `Vector<T>` implementation to explain how the abstraction uses Rust ownership, borrowing, and raw memory operations. It is an educational implementation; its public API does not aim to cover every feature or optimization of the standard library's `Vec<T>`.
+
+::: {.callout-tip}
+## After this chapter, you should be able to
+
+- Distinguish length, capacity, and the range of initialized elements.
+- Trace how appending, growing, inserting, and removing change the array's state.
+- Explain why appending is amortized `O(1)`, while inserting in the middle requires `O(n)` movement.
+- Describe how `Vector<T>` uses `len` and `Storage<T>` to manage element lifetimes.
+:::
+
+## Start with a use case
+
+Suppose we need to collect values in order but do not know how many there will be. A fixed-size array requires its length up front. A linked list can grow one node at a time, but it does not provide contiguous memory or constant-time indexed access. A dynamic array is a common middle ground: it stores elements contiguously and grows as needed.
+
+```rust
+use data_structures::Vector;
+
+let mut samples = Vector::new();
+samples.push(12);
+samples.push(18);
+samples.push(25);
+
+assert_eq!(samples.len(), 3);
+assert_eq!(samples[1], 18);
+assert_eq!(samples.pop(), Some(25));
+```
+
+This code shows the common operations: append an element, read the length, access an element by index, and remove the last element. `Vector` also provides slice views, capacity management, insertion and removal at arbitrary positions, and shared, mutable, and consuming iteration.
+
+## API map
+
+| Need | API | Boundary behavior |
+|---|---|---|
+| Create an empty sequence | `Vector::new()` | Does not allocate an element buffer |
+| Reserve capacity | `with_capacity` / `try_with_capacity` | The first panics on capacity overflow or allocation failure; the second returns an error |
+| Reserve space for future appends | `reserve` / `try_reserve` | Reserves the requested amount beyond the current length |
+| Add an element | `push` / `try_push` | The fallible version returns the element that could not be added |
+| Read an element | `get` / `get_mut` | Returns `None` when the index is out of bounds |
+| Index an element | `v[i]` | Panics when out of bounds, like slice indexing |
+| Remove the last element | `pop` | Returns `None` for an empty sequence |
+| Insert at a position | `insert(i, value)` | Requires `i <= len`; otherwise panics. Later elements shift right |
+| Remove at a position | `remove(i)` | Returns `None` when out of bounds; later elements shift left and keep their order |
+| Remove quickly | `swap_remove(i)` | Returns `None` when out of bounds; fills the gap with the last element, so order may change |
+| View contiguous data | `as_slice` / `as_mut_slice` | Exposes only initialized elements |
+| Iterate | `iter` / `iter_mut` / consuming iteration | Reads in order; consuming iteration transfers ownership |
+
+When an index comes from input, a file, or a computation, prefer `get` to express that an element might not exist. `Index` is useful when program logic already guarantees a valid index; it does not turn an out-of-bounds access into an `Option`.
+
+### Working with Rust's standard interfaces
+
+`Vector<T>` implements `Default`, `Clone`, `Debug`, equality comparisons, `Deref<Target = [T]>`, indexing, `FromIterator`, `Extend`, and array conversions. It also supports three common ways to iterate:
+
+```rust
+use data_structures::Vector;
+
+let mut values = Vector::from([3, 1, 4]);
+let borrowed: Vec<_> = values.iter().copied().collect();
+assert_eq!(borrowed, [3, 1, 4]);
+
+for value in &mut values {
+    *value *= 2;
+}
+let owned: Vec<_> = values.into_iter().collect();
+assert_eq!(owned, [6, 2, 8]);
+```
+
+`Deref` lets you call slice methods directly on a `Vector`, such as `values.sort()` and `values.first()`. This makes the API familiar to Rust users, but it also means some behavior comes from the slice API rather than methods defined by `Vector` itself.
+
+## Length and capacity are different
+
+`len` is the number of elements currently in the sequence. `capacity` is the number of elements the buffer can hold. Capacity beyond the length is reserved space, not a set of accessible values.
+
+The figure shows a sequence with length 3 and capacity 6. Only the slots in `0..3` contain initialized values of type `T`; the remaining slots are available for future writes.
+
+![The length, capacity, and initialized region of a Vector. Green slots contain values; pale slots are uninitialized and cannot be read as T.](../../assets/vector-layout.svg){#fig-vector-layout width=95%}
+
+This distinction defines the implementation's central state invariant:
+
+> Every position in `0..len` contains a valid `T`; no position in `len..capacity` contains a valid `T`.
+
+`Vector<T>` stores its state in two fields: `Storage<T>` holds the pointer and capacity, while `Vector<T>` holds the logical length. The length also tells the implementation which elements need to be borrowed, moved, or dropped.
+
+## Appending and growing
+
+The `push` operation has two steps: ensure there is an empty slot, then write the value at position `len` and increase the length. If capacity is sufficient, appending only touches the end. Otherwise, the implementation allocates a larger buffer and moves the existing elements.
+
+In the current implementation, the initial capacity for ordinary non-zero-sized types is at least 4. When space runs out, capacity grows geometrically. The figure shows what happens when a fifth element is appended to four full slots.
+
+![When capacity is exhausted, Vector allocates a larger buffer, moves the existing values, and writes the new value.](../../assets/vector-growth.svg){#fig-vector-growth width=100%}
+
+```rust
+use data_structures::Vector;
+
+let mut values = Vector::new();
+for value in [4, 8, 15, 16] {
+    values.push(value);
+}
+
+assert_eq!(values.len(), 4);
+assert!(values.capacity() >= values.len());
+
+values.push(23); // Grows first if capacity is insufficient
+assert_eq!(values.as_slice(), &[4, 8, 15, 16, 23]);
+```
+
+The code checks `capacity() >= len()` instead of assuming capacity is exactly 4 or 8. The growth policy is an implementation detail. Callers can use `capacity` to check whether another element can be appended without growing, but should not rely on the exact value from any particular growth step.
+
+### Why appending is amortized `O(1)`
+
+A regular append writes to one slot and takes `O(1)` time. Growing moves the existing `n` elements to a new buffer, so that operation takes `O(n)`. Geometric growth means this does not happen on every append. Spread the cost of occasional growth across many appends, and the amortized cost per append is `O(1)`.
+
+“Amortized” describes the cost of a sequence of operations. It does not mean every call to `push` takes constant time. If a program can estimate the number of elements in advance, it can use `with_capacity` or `reserve` to allocate space early and reduce intermediate growth.
+
+### Zero-sized types
+
+When `T` occupies no memory, as with `()`, each element needs no bytes of its own. The current implementation does not allocate a buffer for zero-sized types and sets their logical capacity to `usize::MAX`. The `len` still records the number of stored values, and iteration and dropping still account for each value. This very large capacity is a layout optimization; it does not allow the length to exceed the limits of `usize`.
+
+## Insertion and removal in the middle
+
+Inserting at index `i` moves the elements in `i..len` one position to the right. Removing an element shifts the elements in `i+1..len` left to fill the gap. The amount of movement depends on the position:
+
+- `insert(i, value)` moves `len - i` elements.
+- `remove(i)` moves `len - i - 1` elements.
+- `swap_remove(i)` replaces the element at `i` with the last element and does not preserve order. Use it when order does not matter.
+
+For example, removing `b` from `[a, b, c, d]` with `remove(1)` produces `[a, c, d]`; `swap_remove(1)` produces `[a, d, c]`. The distinct method names make the ordering guarantee part of the choice.
+
+## When elements are dropped
+
+`Vector` owns each `T` it contains. `pop`, `remove`, and consuming iteration transfer ownership to the caller. `clear` and `truncate` drop the elements they remove. `Drop` drops the elements that remain and releases the buffer.
+
+Uninitialized slots within the capacity are not elements, so `T`'s destructor is not called for them. This matters for values that own resources, such as file handles, `String`, or `Box<T>`: every initialized value must be dropped exactly once.
+
+## Safety invariants in the implementation
+
+This project manages raw allocations directly to show the memory model of `Vector`. Its `unsafe` operations rely on several constraints working together:
+
+1. `Storage<T>` owns and releases the allocation, and its capacity matches the allocation layout.
+2. `Vector<T>::len` marks the end of the initialized region.
+3. Before an element is read, borrowed, or dropped, its index must be in `0..len`.
+4. Increase `len` only after writing a new value. Decrease it before transferring or dropping the last value, so the slot is not processed again during destruction.
+5. When growing, move only the `len` initialized elements and release the old allocation exactly once.
+
+For example, `pop` first decreases the length and then reads the owned value from the former last position. Later, `Vector::drop` sees only the shorter initialized range. `IntoIter` follows a similar strategy: it tracks the start and end of elements not yet transferred, and its destructor drops only elements that have not been yielded.
+
+These constraints are the preconditions that make each pointer operation valid. When reading the implementation, track three questions: which field proves an index is valid, when does the length change, and who is responsible for the final drop?
+
+## Complexity at a glance
+
+Let `n = len`, and let `i` be an index.
+
+| Operation | Time | Notes |
+|---|---:|---|
+| `len`, `capacity`, `get`, `get_mut` | `O(1)` | Check and access an index |
+| `push` | amortized `O(1)`; `O(n)` when growing | Geometric growth |
+| `pop` | `O(1)` | Operates on the last element |
+| `insert(i, value)` | `O(n-i)` | Shifts later elements right |
+| `remove(i)` | `O(n-i)` | Shifts later elements left |
+| `swap_remove(i)` | `O(1)` | Does not preserve order |
+| `clear` / `truncate` | `O(n)` in the number of dropped elements | Keeps allocated capacity |
+| Iterate | `O(n)` | Visits all elements contiguously |
+
+## Source-code tour
+
+- `src/linear/vector.rs`: type state, public methods, and core algorithms. Which operations change `len`, and which change the allocation?
+- `src/linear/vector/storage.rs`: raw allocation, growth, and release. Why does the old state remain valid if growth fails?
+- `src/linear/vector/iter.rs`: borrowed and consuming iterators. How are yielded elements prevented from being dropped again?
+- `src/linear/vector/traits.rs`: `Clone`, `Deref`, indexing, collection construction, and other traits. Which standard interfaces delegate to slices?
+- `src/linear/vector/errors.rs`: error types for fallible operations. How can `try_push` return the input value when it fails?
+
+## Relation to the standard library's `Vec<T>`
+
+An educational implementation should make its main state and algorithms easy to follow. The standard library's `Vec<T>` is a mature, general-purpose container with a broader API and extensive optimization. Applications should usually use the standard library; this project's `Vector<T>` is for understanding contiguous storage, capacity growth, and element lifetimes.
+
+## Exercises
+
+1. Starting with an empty vector, append five `u8` values. Record `len` and `capacity` at each step, then explain why a program should not depend on a fixed capacity sequence.
+2. Apply `insert(2, 4)` and then `remove(1)` to `[2, 3, 5, 7, 11]`. Draw the indices before and after each movement.
+3. Find where the length or iterator boundaries change in `truncate`, `pop`, `remove`, and `IntoIter::drop`. What repeated access or drop does each change prevent?
+4. Use a small type with a `Drop` implementation to count drops. Check `clear`, `truncate`, `pop`, and dropping an iterator after consuming only some elements.
+
+## Summary
+
+The core of `Vector<T>` is “contiguous allocation plus an initialized prefix.” `len` marks the slots containing valid values, while `capacity` describes how many values can fit. Geometric growth makes appends amortized constant time; middle modifications move elements. Rust ownership and explicit drop rules govern the lifecycle of allocation, iteration, and release.

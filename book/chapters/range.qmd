@@ -137,7 +137,7 @@ let mut hourly_rates = LazySegmentTree::<RangeAddSum>::from_values(&[10, 10, 10,
 hourly_rates.update_range(1, 4, 3).unwrap(); // 给后三小时统一加价
 assert_eq!(hourly_rates.query(0, 4), Some(49));
 hourly_rates.update_range(2, 3, 5).unwrap(); // 单独调整第三小时
-assert_eq!(hourly_rates.query(2, 4), Some(28));
+assert_eq!(hourly_rates.query(2, 4), Some(31));
 ```
 
 该规格默认 `i64` 运算不会溢出；生产代码若输入规模或金额不受控，应使用 checked 运算或更宽的数值类型。赋值更新与加法更新混用时，`compose(old, new)` 必须编码“先旧后新”，不能简单相加。

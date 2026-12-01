@@ -1,0 +1,22 @@
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const match = window.location.pathname.match(/^(.*)\/(zh|en)(\/.*)?$/);
+  if (!match) return;
+  const [, prefix, language, page = "/index.html"] = match;
+  const otherLanguage = language === "zh" ? "en" : "zh";
+  const link = document.createElement("a");
+  link.href = `${prefix}/${otherLanguage}${page}`;
+  link.textContent = language === "zh" ? "English" : "中文";
+  link.lang = language === "zh" ? "en" : "zh-Hans";
+  link.className = "book-language-switch";
+  link.setAttribute("aria-label", language === "zh" ? "Read this page in English" : "阅读本页中文版");
+  const container = document.createElement("div");
+  container.className = "book-language-switch-container";
+  container.append(link);
+  document.body.prepend(container);
+});
+</script>
+<style>
+.book-language-switch-container { padding: .5rem 1rem; text-align: right; }
+.book-language-switch { font-weight: 600; }
+</style>
